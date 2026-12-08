@@ -25,8 +25,10 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.PermMedia
 import androidx.compose.material.icons.filled.Screenshot
 import androidx.compose.material.icons.filled.SettingsApplications
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -104,6 +106,7 @@ fun QuickCleanScreen(
 
   val screenshots = StorageRepository.filterQuickCleanBucket(allFiles, QuickCleanBucket.OLD_SCREENSHOTS)
   val downloads = StorageRepository.filterQuickCleanBucket(allFiles, QuickCleanBucket.DOWNLOADS_CLUTTER)
+  val whatsappMedia = StorageRepository.filterQuickCleanBucket(allFiles, QuickCleanBucket.WHATSAPP_MEDIA)
   val duplicates = StorageRepository.filterQuickCleanBucket(allFiles, QuickCleanBucket.POSSIBLE_DUPLICATES)
 
   LazyColumn(
@@ -125,6 +128,18 @@ fun QuickCleanScreen(
           color = AnthiTextSecondary,
         )
       }
+    }
+
+    item {
+      QuickCleanBucketCard(
+        bucket = QuickCleanBucket.WHATSAPP_MEDIA,
+        icon = Icons.Filled.PermMedia,
+        accentColor = AnthiEmerald,
+        accentBg = AnthiEmeraldDim,
+        filesCount = whatsappMedia.size,
+        totalBytes = whatsappMedia.sumOf { it.sizeBytes },
+        onClick = { onOpenBucket(QuickCleanBucket.WHATSAPP_MEDIA) },
+      )
     }
 
     item {
@@ -367,6 +382,26 @@ private fun QuickCleanBucketDetailView(
                   color = AnthiEmerald,
                 )
               }
+            }
+          }
+
+          if (bucket == QuickCleanBucket.WHATSAPP_MEDIA) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Shield,
+                contentDescription = null,
+                tint = AnthiEmerald,
+                modifier = Modifier.size(16.dp),
+              )
+              Text(
+                text = "Solo multimedia de WhatsApp • Chats (Databases) y copias (Backups) protegidos",
+                style = MaterialTheme.typography.labelSmall,
+                color = AnthiEmerald,
+              )
             }
           }
 

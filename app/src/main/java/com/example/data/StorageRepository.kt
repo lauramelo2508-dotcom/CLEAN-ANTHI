@@ -325,17 +325,27 @@ class StorageRepository(private val context: Context) {
         safAddedCount += treeCounter[0]
       }
 
-      // 4. Also scan app-accessible external media/files directories if any exist
+      // 4. Scan directly accessible WhatsApp Media directories (strictly excluding Databases/Backups/chats)
+      scanWhatsAppMediaDirectories(scannedFiles)
+
+      // 5. Also scan app-accessible external media/files directories if any exist
       scanAppAccessibleDirectories(scannedFiles)
 
       val deduplicated =
         scannedFiles.distinctBy { "${it.name.lowercase(Locale.ROOT)}::${it.sizeBytes}::${it.folderPath.lowercase(Locale.ROOT)}" }
-      // 5. Reclassify by extension, MIME, and folder path before building category totals
+      // 6. Reclassify by extension, MIME, and folder path before building category totals
       val reclassified =
-        deduplicated.map { file ->
-          val resolved = classifyFile(file.name, file.mimeType, file.folderPath, existingCategory = file.category)
-          if (resolved != file.category) file.copy(category = resolved) else file
-        }
+        deduplicated
+          .filterNot { isProtectedChatOrBackup(it.name, it.folderPath) }
+          .map { file ->
+            val resolved = classifyFile(file.name, file.mimeType, file.folderPath, existingCategory = file.category)
+            val whatsAppFlag = file.isWhatsAppMedia || isWhatsAppMediaPath(file.name, file.folderPath)
+            if (resolved != file.category || whatsAppFlag != file.isWhatsAppMedia) {
+              file.copy(category = resolved, isWhatsAppMedia = whatsAppFlag)
+            } else {
+              file
+            }
+          }
       val annotatedFiles = annotateDuplicates(reclassified)
       val breakdown = buildBreakdown(capacity = capacity, files = annotatedFiles)
       val permStatus = readPermissionStatus()
@@ -529,7 +539,9 @@ class StorageRepository(private val context: Context) {
         val lastMod = if (!cursor.isNull(modCol)) cursor.getLong(modCol) else System.currentTimeMillis()
 
         if (rawMime == DocumentsContract.Document.MIME_TYPE_DIR) {
-          if (!name.startsWith(".")) {
+          val lowerDir = name.lowercase(Locale.ROOT)
+          val isProtectedDir = lowerDir == "databases" || lowerDir == "backups"
+          if (!name.startsWith(".") && !isProtectedDir) {
             traverseDocumentTree(
               contentResolver = contentResolver,
               treeUri = treeUri,
@@ -541,7 +553,7 @@ class StorageRepository(private val context: Context) {
               sink = sink,
             )
           }
-        } else {
+        } else if (!isProtectedChatOrBackup(name, relativeFolder)) {
           val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
           if (size <= 0L) {
             size = queryUriLength(docUri)
@@ -560,6 +572,7 @@ class StorageRepository(private val context: Context) {
                 mimeType = mime,
                 contentUri = docUri.toString(),
                 isScreenshot = screenshot,
+                isWhatsAppMedia = isWhatsAppMediaPath(name, relativeFolder),
               )
             )
             treeAddedCounter[0]++
@@ -570,6 +583,61 @@ class StorageRepository(private val context: Context) {
       // Ignore inaccessible subfolders gracefully
     } finally {
       cursor?.close()
+    }
+  }
+
+  private fun scanWhatsAppMediaDirectories(sink: MutableList<CleanableFile>) {
+    try {
+      @Suppress("DEPRECATION")
+      val externalRoot = Environment.getExternalStorageDirectory() ?: return
+      val candidates =
+        listOf(
+          File(externalRoot, "WhatsApp/Media") to "WhatsApp/Media",
+          File(externalRoot, "Android/media/com.whatsapp/WhatsApp/Media") to "WhatsApp/Media",
+          File(externalRoot, "WhatsApp Business/Media") to "WhatsApp Business/Media",
+          File(externalRoot, "Android/media/com.whatsapp.w4b/WhatsApp Business/Media") to "WhatsApp Business/Media",
+        )
+      var collected = 0
+      for ((mediaDir, baseLabel) in candidates) {
+        if (!mediaDir.exists() || !mediaDir.isDirectory || !mediaDir.canRead()) continue
+        mediaDir
+          .walkTopDown()
+          .onEnter { dir ->
+            val lower = dir.name.lowercase(Locale.ROOT)
+            lower != "databases" && lower != "backups" && !lower.startsWith(".trash")
+          }
+          .maxDepth(4)
+          .filter { file ->
+            file.isFile &&
+              file.length() > 0L &&
+              !file.name.equals(".nomedia", ignoreCase = true) &&
+              !isProtectedChatOrBackup(file.name, file.parent ?: baseLabel)
+          }
+          .forEach { file ->
+            if (collected >= 3000) return@forEach
+            val rel =
+              file.parentFile?.relativeToOrNull(mediaDir)?.path?.takeIf { it.isNotBlank() }?.let { "$baseLabel/$it" }
+                ?: baseLabel
+            val mime = guessMimeFromName(file.name)
+            sink.add(
+              CleanableFile(
+                id = file.absolutePath,
+                name = file.name,
+                folderPath = rel,
+                sizeBytes = file.length(),
+                lastModifiedEpochMs = file.lastModified(),
+                category = classifyFile(file.name, mime, rel),
+                mimeType = mime,
+                contentUri = null,
+                isScreenshot = isScreenshotFile(file.name, rel),
+                isWhatsAppMedia = true,
+              )
+            )
+            collected++
+          }
+      }
+    } catch (_: Throwable) {
+      // Direct access to Android/media may require SAF on newer OS builds
     }
   }
 
@@ -680,6 +748,7 @@ class StorageRepository(private val context: Context) {
           } else {
             rawFolder?.let { File(it).parentFile?.name } ?: defaultFolder
           }
+        if (isProtectedChatOrBackup(name, folderPath)) continue
         val category = forcedCategory ?: classifyFile(name, mime, folderPath)
         sink.add(
           CleanableFile(
@@ -692,6 +761,7 @@ class StorageRepository(private val context: Context) {
             mimeType = mime,
             contentUri = itemUri.toString(),
             isScreenshot = isScreenshotFile(name, folderPath),
+            isWhatsAppMedia = isWhatsAppMediaPath(name, folderPath),
           )
         )
         addedCount++
@@ -792,6 +862,7 @@ class StorageRepository(private val context: Context) {
           } else {
             rawFolder?.let { File(it).parentFile?.name } ?: "Documents"
           }
+        if (isProtectedChatOrBackup(name, folderPath)) continue
         sink.add(
           CleanableFile(
             id = itemUri.toString(),
@@ -803,6 +874,7 @@ class StorageRepository(private val context: Context) {
             mimeType = mime,
             contentUri = itemUri.toString(),
             isScreenshot = isScreenshotFile(name, folderPath),
+            isWhatsAppMedia = isWhatsAppMediaPath(name, folderPath),
           )
         )
         addedCount++
@@ -867,9 +939,15 @@ class StorageRepository(private val context: Context) {
     var imagesCount = 0
     var documentsCount = 0
     var otherCount = 0
+    var whatsAppBytes = 0L
+    var whatsAppCount = 0
 
     for (file in files) {
       totalScannedBytes += file.sizeBytes
+      if (file.isWhatsAppMedia) {
+        whatsAppBytes += file.sizeBytes
+        whatsAppCount++
+      }
       when (file.category) {
         FileCategory.VIDEO -> {
           videos += file.sizeBytes
@@ -908,6 +986,8 @@ class StorageRepository(private val context: Context) {
       imagesCount = imagesCount,
       documentsCount = documentsCount,
       otherCount = otherCount,
+      whatsAppBytes = whatsAppBytes,
+      whatsAppCount = whatsAppCount,
     )
   }
 
@@ -1038,6 +1118,39 @@ class StorageRepository(private val context: Context) {
       f.contains("capturas")
   }
 
+  private fun isProtectedChatOrBackup(name: String, folderPath: String): Boolean {
+    val n = name.lowercase(Locale.ROOT)
+    val f = folderPath.lowercase(Locale.ROOT)
+    val inChatBackupDir =
+      f.contains("/databases") ||
+        f.endsWith("databases") ||
+        f.contains("/backups") ||
+        f.endsWith("backups")
+    val isBackupFile =
+      n.contains("msgstore") ||
+        n == "wa.db" ||
+        n.contains("axolotl") ||
+        n.contains("chatsettings") ||
+        n.endsWith(".crypt") ||
+        n.contains(".crypt1") ||
+        n.endsWith(".db") ||
+        n.endsWith(".db-wal") ||
+        n.endsWith(".db-shm")
+    return inChatBackupDir || isBackupFile
+  }
+
+  private fun isWhatsAppMediaPath(name: String, folderPath: String): Boolean {
+    if (isProtectedChatOrBackup(name, folderPath)) return false
+    val n = name.lowercase(Locale.ROOT)
+    val f = folderPath.lowercase(Locale.ROOT)
+    return f.contains("whatsapp") ||
+      n.startsWith("img-") && n.contains("-wa") ||
+      n.startsWith("vid-") && n.contains("-wa") ||
+      n.startsWith("aud-") && n.contains("-wa") ||
+      n.startsWith("ptt-") && n.contains("-wa") ||
+      n.startsWith("doc-") && n.contains("-wa")
+  }
+
   private fun guessMimeFromName(name: String): String {
     val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
     return when (ext) {
@@ -1106,6 +1219,10 @@ class StorageRepository(private val context: Context) {
           files
             .filter { it.duplicateGroupKey != null }
             .sortedWith(compareBy<CleanableFile> { it.duplicateGroupKey }.thenBy { it.lastModifiedEpochMs })
+        QuickCleanBucket.WHATSAPP_MEDIA ->
+          files
+            .filter { it.isWhatsAppMedia }
+            .sortedByDescending { it.sizeBytes }
       }
     }
 

@@ -50,6 +50,11 @@ enum class QuickCleanBucket(
     subtitle = "Archivos con idéntico peso y nombre similar",
     emptyMessage = "No se detectaron archivos duplicados en las carpetas analizadas.",
   ),
+  WHATSAPP_MEDIA(
+    title = "Multimedia de WhatsApp",
+    subtitle = "Fotos, videos, notas y documentos de WhatsApp Media (sin chats ni copias)",
+    emptyMessage = "No se detectó multimedia de WhatsApp en rutas accesibles o carpetas autorizadas.",
+  ),
 }
 
 @Immutable
@@ -63,6 +68,7 @@ data class CleanableFile(
   val mimeType: String,
   val contentUri: String? = null,
   val isScreenshot: Boolean = false,
+  val isWhatsAppMedia: Boolean = false,
   val duplicateGroupKey: String? = null,
   val isSuggestedCopy: Boolean = false,
 )
@@ -83,6 +89,8 @@ data class StorageBreakdown(
   val imagesCount: Int = 0,
   val documentsCount: Int = 0,
   val otherCount: Int = 0,
+  val whatsAppBytes: Long = 0L,
+  val whatsAppCount: Int = 0,
 ) {
   val usedFraction: Float
     get() = if (totalBytes > 0L) (usedBytes.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f) else 0f

@@ -27,11 +27,13 @@ import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PermMedia
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -443,6 +445,15 @@ private fun CategoryBreakdownCard(breakdown: StorageBreakdown) {
         bytes = breakdown.systemAndAppsBytes,
         color = AnthiTextMuted,
       )
+      Spacer(modifier = Modifier.height(12.dp))
+      HorizontalDivider(color = AnthiBorder.copy(alpha = 0.65f))
+      Spacer(modifier = Modifier.height(10.dp))
+      CategoryRow(
+        icon = Icons.Filled.PermMedia,
+        label = "WhatsApp Media (${breakdown.whatsAppCount} • sin chats)",
+        bytes = breakdown.whatsAppBytes,
+        color = AnthiEmerald,
+      )
     }
   }
 }
@@ -623,7 +634,7 @@ private fun FolderConnectionCard(
       Spacer(modifier = Modifier.height(6.dp))
       Text(
         text =
-          "Si Android restringe APKs, ZIPs o PDFs de otras apps en Descargas, puedes autorizar la carpeta Download aquí.",
+          "Si Android restringe APKs, ZIPs o subcarpetas como WhatsApp/Media o Download, autoriza la carpeta aquí.",
         style = MaterialTheme.typography.bodyMedium,
         color = AnthiTextSecondary,
       )

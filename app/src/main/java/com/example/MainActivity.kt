@@ -148,9 +148,11 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
       StorageRepository.filterQuickCleanBucket(uiState.allFiles, QuickCleanBucket.OLD_SCREENSHOTS)
     val downloads =
       StorageRepository.filterQuickCleanBucket(uiState.allFiles, QuickCleanBucket.DOWNLOADS_CLUTTER)
+    val whatsapp =
+      StorageRepository.filterQuickCleanBucket(uiState.allFiles, QuickCleanBucket.WHATSAPP_MEDIA)
     val duplicates =
       StorageRepository.filterQuickCleanBucket(uiState.allFiles, QuickCleanBucket.POSSIBLE_DUPLICATES)
-    (screenshots + downloads + duplicates).distinctBy { it.id }.size
+    (screenshots + downloads + whatsapp + duplicates).distinctBy { it.id }.size
   }
 
   Scaffold(
