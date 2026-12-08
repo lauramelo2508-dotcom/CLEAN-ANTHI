@@ -270,7 +270,7 @@ class StorageRepository(private val context: Context) {
           forcedCategory = FileCategory.IMAGE,
           defaultFolder = "Pictures",
           sourceLabel = "Imágenes",
-          maxItems = 5000,
+          maxItems = 15000,
           sink = scannedFiles,
           errors = scanErrors,
         )
@@ -615,14 +615,17 @@ class StorageRepository(private val context: Context) {
       else MediaStore.MediaColumns.DATA
 
     val projection =
-      arrayOf(
-        MediaStore.MediaColumns._ID,
-        MediaStore.MediaColumns.DISPLAY_NAME,
-        MediaStore.MediaColumns.MIME_TYPE,
-        MediaStore.MediaColumns.SIZE,
-        MediaStore.MediaColumns.DATE_MODIFIED,
-        relativeCol,
-      )
+      buildList {
+        add(MediaStore.MediaColumns._ID)
+        add(MediaStore.MediaColumns.DISPLAY_NAME)
+        add(MediaStore.MediaColumns.MIME_TYPE)
+        add(MediaStore.MediaColumns.SIZE)
+        add(MediaStore.MediaColumns.DATE_MODIFIED)
+        add(relativeCol)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          add(MediaStore.MediaColumns.IS_TRASHED)
+        }
+      }.toTypedArray()
 
     var cursor: Cursor? = null
     var rawRows = 0
@@ -645,8 +648,15 @@ class StorageRepository(private val context: Context) {
       val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
       val dateCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
       val relCol = cursor.getColumnIndex(relativeCol)
+      val trashedCol =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          cursor.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED)
+        } else {
+          -1
+        }
 
       while (cursor.moveToNext() && addedCount < maxItems) {
+        if (trashedCol >= 0 && cursor.getInt(trashedCol) == 1) continue
         rawRows++
         val mediaId = cursor.getLong(idCol)
         val rawName = cursor.getString(nameCol)
@@ -838,6 +848,10 @@ class StorageRepository(private val context: Context) {
     } catch (_: Throwable) {
       // Public directory read may be restricted on scoped storage
     }
+  }
+
+  fun recalculateBreakdown(files: List<CleanableFile>): StorageBreakdown {
+    return buildBreakdown(readRealDeviceCapacity(), files)
   }
 
   private fun buildBreakdown(

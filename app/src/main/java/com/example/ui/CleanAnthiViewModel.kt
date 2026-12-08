@@ -255,8 +255,24 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
 
     val targetFiles = state.allFiles.filter { it.id in idsToDelete }
     viewModelScope.launch {
-      _uiState.update { it.copy(isDeleting = true) }
+      _uiState.update {
+        it.copy(
+          pendingDeleteIds = emptySet(),
+          isDeleting = true,
+        )
+      }
       val result = repository.deleteFiles(targetFiles)
+
+      if (result.deletedIds.isNotEmpty()) {
+        _uiState.update { current ->
+          val remaining = current.allFiles.filterNot { it.id in result.deletedIds }
+          current.copy(
+            allFiles = remaining,
+            breakdown = repository.recalculateBreakdown(remaining),
+            selectedFileIds = current.selectedFileIds - result.deletedIds,
+          )
+        }
+      }
 
       if (result.pendingIntentSender != null) {
         pendingSystemDeleteIds = result.pendingMediaIds
@@ -265,14 +281,16 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update { current ->
           current.copy(
             selectedFileIds = current.selectedFileIds - result.deletedIds,
-            pendingDeleteIds = emptySet(),
             pendingMediaDeleteSender = result.pendingIntentSender,
           )
         }
         return@launch
       }
 
+      // Allow filesystem/MediaStore index to flush and broom sweep animation to display
+      delay(700L)
       val scanResult = repository.scanRealStorage()
+      val timeLabel = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
 
       val freedLabel = StorageRepository.formatBytes(result.deletedBytes)
       val msg =
@@ -292,7 +310,8 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
           selectedFileIds = current.selectedFileIds - result.deletedIds,
           pendingDeleteIds = emptySet(),
           isDeleting = false,
-          lastErrorMessage = result.errorMessage ?: current.lastErrorMessage,
+          lastScanTimeLabel = "Actualizado $timeLabel",
+          lastErrorMessage = result.errorMessage ?: scanResult.warningOrError ?: current.lastErrorMessage,
           statusMessage = msg,
         )
       }
@@ -306,7 +325,27 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
     pendingSystemDeleteBytes = 0L
 
     viewModelScope.launch {
+      _uiState.update { current ->
+        val remaining =
+          if (approved) current.allFiles.filterNot { it.id in ids } else current.allFiles
+        current.copy(
+          allFiles = remaining,
+          breakdown =
+            if (approved) repository.recalculateBreakdown(remaining) else current.breakdown,
+          selectedFileIds =
+            if (approved) current.selectedFileIds - ids else current.selectedFileIds,
+          pendingMediaDeleteSender = null,
+          isDeleting = approved,
+        )
+      }
+
+      if (approved) {
+        // Wait briefly for MediaStore unlink to settle while playing broom sweep animation
+        delay(750L)
+      }
+
       val scanResult = repository.scanRealStorage()
+      val timeLabel = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
       val msg =
         if (approved) {
           "Se liberaron ${StorageRepository.formatBytes(bytes)} (${ids.size} archivos eliminados)."
@@ -322,6 +361,8 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
           selectedFileIds = if (approved) current.selectedFileIds - ids else current.selectedFileIds,
           pendingMediaDeleteSender = null,
           isDeleting = false,
+          lastScanTimeLabel = "Actualizado $timeLabel",
+          lastErrorMessage = scanResult.warningOrError,
           statusMessage = msg,
         )
       }

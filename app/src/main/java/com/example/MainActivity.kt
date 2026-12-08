@@ -50,6 +50,7 @@ import com.example.model.SizeFilter
 import com.example.ui.CleanAnthiViewModel
 import com.example.ui.components.CleanAnthiBottomBar
 import com.example.ui.components.CleanAnthiHeader
+import com.example.ui.components.CleaningSweepOverlay
 import com.example.ui.components.ConfirmPermanentDeleteDialog
 import com.example.ui.screens.HeavyFilesScreen
 import com.example.ui.screens.HomeScreen
@@ -264,6 +265,10 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
       onDismiss = viewModel::cancelDelete,
     )
   }
+
+  CleaningSweepOverlay(
+    visible = uiState.isDeleting && uiState.pendingMediaDeleteSender == null,
+  )
 }
 
 private tailrec fun Context.findActivity(): Activity? =

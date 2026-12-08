@@ -1,6 +1,12 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -16,9 +22,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -50,6 +58,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -63,7 +72,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -72,9 +83,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import com.example.R
 import com.example.data.StorageRepository
 import com.example.model.AppTab
@@ -583,4 +597,124 @@ fun ConfirmPermanentDeleteDialog(
       }
     },
   )
+}
+
+@Composable
+fun CleaningSweepOverlay(
+  visible: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  AnimatedVisibility(
+    visible = visible,
+    enter = fadeIn(animationSpec = tween(180)),
+    exit = fadeOut(animationSpec = tween(220)),
+    modifier = modifier.fillMaxSize(),
+  ) {
+    val transition = rememberInfiniteTransition(label = "broom_sweep_transition")
+    val sweepX by
+      transition.animateFloat(
+        initialValue = -30f,
+        targetValue = 30f,
+        animationSpec =
+          infiniteRepeatable(
+            animation = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+          ),
+        label = "broom_x",
+      )
+    val broomTilt by
+      transition.animateFloat(
+        initialValue = -22f,
+        targetValue = 22f,
+        animationSpec =
+          infiniteRepeatable(
+            animation = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+          ),
+        label = "broom_tilt",
+      )
+    val sparkleAlpha by
+      transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec =
+          infiniteRepeatable(
+            animation = tween(durationMillis = 360),
+            repeatMode = RepeatMode.Reverse,
+          ),
+        label = "sparkle_alpha",
+      )
+
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .background(AnthiBackground.copy(alpha = 0.82f))
+          .clickable(enabled = false, onClick = {})
+          .testTag("cleaning_sweep_overlay"),
+      contentAlignment = Alignment.Center,
+    ) {
+      Surface(
+        color = AnthiSurfaceElevated,
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, AnthiEmerald.copy(alpha = 0.55f)),
+        shadowElevation = 14.dp,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp),
+      ) {
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 26.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+          Box(
+            modifier =
+              Modifier.size(96.dp)
+                .clip(CircleShape)
+                .background(AnthiEmeraldDim.copy(alpha = 0.45f))
+                .border(1.5.dp, AnthiCyan.copy(alpha = 0.55f), CircleShape),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Filled.AutoAwesome,
+              contentDescription = null,
+              tint = AnthiCyan,
+              modifier =
+                Modifier.size(20.dp)
+                  .offset { IntOffset((-sweepX * 0.8f).roundToInt(), -22) }
+                  .alpha(sparkleAlpha),
+            )
+            Icon(
+              imageVector = Icons.Filled.CleaningServices,
+              contentDescription = "Limpiando almacenamiento",
+              tint = AnthiEmerald,
+              modifier =
+                Modifier.size(46.dp)
+                  .offset { IntOffset(sweepX.roundToInt(), 4) }
+                  .rotate(broomTilt),
+            )
+          }
+
+          Spacer(modifier = Modifier.height(18.dp))
+
+          Text(
+            text = "Barriendo y liberando espacio…",
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = AnthiTextPrimary,
+            textAlign = TextAlign.Center,
+          )
+          Spacer(modifier = Modifier.height(6.dp))
+          Text(
+            text = "Eliminando archivos y actualizando los contadores reales del dispositivo.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = AnthiTextSecondary,
+            textAlign = TextAlign.Center,
+          )
+          Spacer(modifier = Modifier.height(16.dp))
+          LinearProgressIndicator(
+            color = AnthiEmerald,
+            trackColor = AnthiSurface,
+            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
+          )
+        }
+      }
+    }
+  }
 }
