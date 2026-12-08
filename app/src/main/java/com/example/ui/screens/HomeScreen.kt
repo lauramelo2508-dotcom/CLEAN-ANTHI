@@ -87,6 +87,7 @@ fun HomeScreen(
   uiState: CleanAnthiUiState,
   onScanClick: () -> Unit,
   onRequestPermissionsClick: () -> Unit,
+  onOpenAppSettingsClick: () -> Unit,
   onConnectFolderClick: () -> Unit,
   onDisconnectFolder: (String) -> Unit,
   onToggleDemoMode: (Boolean) -> Unit,
@@ -137,7 +138,7 @@ fun HomeScreen(
       }
     }
 
-    if (uiState.permissionDenied && !uiState.hasStoragePermission && !uiState.isDemoMode) {
+    if ((uiState.permissionDenied || uiState.lastErrorMessage != null) && !uiState.isDemoMode) {
       item {
         Surface(
           color = AnthiRedDim.copy(alpha = 0.35f),
@@ -155,7 +156,9 @@ fun HomeScreen(
               )
               Spacer(modifier = Modifier.width(8.dp))
               Text(
-                text = "Permiso de medios/archivos denegado",
+                text =
+                  if (uiState.permissionDenied) "Permiso de medios/archivos requerido"
+                  else "Aviso de almacenamiento",
                 style = MaterialTheme.typography.titleMedium,
                 color = AnthiTextPrimary,
               )
@@ -163,18 +166,32 @@ fun HomeScreen(
             Spacer(modifier = Modifier.height(4.dp))
             Text(
               text =
-                "Sin permiso de almacenamiento Android bloquea la lectura de Videos, Imágenes y Descargas. Puedes conceder el permiso o conectar una carpeta manualmente.",
+                uiState.lastErrorMessage
+                  ?: "Sin permiso de almacenamiento Android bloquea la lectura de Videos, Imágenes y Descargas.",
               style = MaterialTheme.typography.bodyMedium,
               color = AnthiTextSecondary,
             )
             Spacer(modifier = Modifier.height(10.dp))
-            OutlinedButton(
-              onClick = onRequestPermissionsClick,
-              border = BorderStroke(1.dp, AnthiRed.copy(alpha = 0.7f)),
-              shape = RoundedCornerShape(10.dp),
-              modifier = Modifier.testTag("retry_permissions_button"),
-            ) {
-              Text(text = "Conceder permisos ahora", color = Color(0xFFFECACA))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              if (uiState.permissionPermanentlyBlocked) {
+                OutlinedButton(
+                  onClick = onOpenAppSettingsClick,
+                  border = BorderStroke(1.dp, AnthiRed.copy(alpha = 0.7f)),
+                  shape = RoundedCornerShape(10.dp),
+                  modifier = Modifier.testTag("open_app_settings_button"),
+                ) {
+                  Text(text = "Abrir Ajustes de la App", color = Color(0xFFFECACA))
+                }
+              } else {
+                OutlinedButton(
+                  onClick = onRequestPermissionsClick,
+                  border = BorderStroke(1.dp, AnthiRed.copy(alpha = 0.7f)),
+                  shape = RoundedCornerShape(10.dp),
+                  modifier = Modifier.testTag("retry_permissions_button"),
+                ) {
+                  Text(text = "Reintentar permiso", color = Color(0xFFFECACA))
+                }
+              }
             }
           }
         }

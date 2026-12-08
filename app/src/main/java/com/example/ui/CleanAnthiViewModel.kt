@@ -41,18 +41,24 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
 
   fun hasMediaPermissions(): Boolean = repository.hasMediaPermissions()
 
-  fun onPermissionsResult(results: Map<String, Boolean>) {
+  fun onPermissionsResult(results: Map<String, Boolean>, canShowRationale: Boolean) {
     val granted = results.values.any { it } || repository.hasMediaPermissions()
+    val permanentlyBlocked = !granted && results.isNotEmpty() && !canShowRationale
+    val reasonMsg =
+      when {
+        granted -> null
+        permanentlyBlocked ->
+          "Android bloqueó el diálogo de permisos tras rechazarlo. Abre Ajustes de la app para permitir Fotos, Videos y Audio."
+        else ->
+          "Permiso denegado: no se otorgó acceso a medios/archivos. Toca Reintentar para volver a ver el diálogo del sistema."
+      }
     _uiState.update {
       it.copy(
         hasStoragePermission = granted,
         permissionDenied = !granted,
-        statusMessage =
-          if (granted) {
-            null
-          } else {
-            "Permiso denegado: solo ves el espacio total del sistema. Otorga acceso a medios o conecta una carpeta (SAF) para ver y borrar archivos."
-          },
+        permissionPermanentlyBlocked = permanentlyBlocked,
+        lastErrorMessage = reasonMsg,
+        statusMessage = reasonMsg,
       )
     }
     if (granted) {
@@ -82,33 +88,49 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
         delay(240)
       }
 
-      val folders = repository.getConnectedFolders()
-      val (breakdown, files) =
-        if (_uiState.value.isDemoMode) {
-          repository.scanDemoStorage(resetDataset = false)
-        } else {
-          repository.scanRealStorage()
+      try {
+        val folders = repository.getConnectedFolders()
+        val (breakdown, files) =
+          if (_uiState.value.isDemoMode) {
+            repository.scanDemoStorage(resetDataset = false)
+          } else {
+            repository.scanRealStorage()
+          }
+
+        if (animate) {
+          _uiState.update { it.copy(scanProgress = 1f) }
+          delay(180)
         }
 
-      if (animate) {
-        _uiState.update { it.copy(scanProgress = 1f) }
-        delay(180)
-      }
-
-      val timeLabel = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-      _uiState.update { state ->
-        val validIds = files.map { it.id }.toSet()
-        state.copy(
-          breakdown = breakdown,
-          allFiles = files,
-          connectedFolders = folders,
-          hasStoragePermission = repository.hasMediaPermissions(),
-          permissionDenied = if (repository.hasMediaPermissions()) false else state.permissionDenied,
-          selectedFileIds = state.selectedFileIds.intersect(validIds),
-          isScanning = false,
-          scanProgress = 0f,
-          lastScanTimeLabel = "Actualizado $timeLabel",
-        )
+        val timeLabel = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        val grantedNow = repository.hasMediaPermissions()
+        _uiState.update { state ->
+          val validIds = files.map { it.id }.toSet()
+          state.copy(
+            breakdown = breakdown,
+            allFiles = files,
+            connectedFolders = folders,
+            hasStoragePermission = grantedNow,
+            permissionDenied = if (grantedNow) false else state.permissionDenied,
+            permissionPermanentlyBlocked =
+              if (grantedNow) false else state.permissionPermanentlyBlocked,
+            lastErrorMessage = if (grantedNow) null else state.lastErrorMessage,
+            selectedFileIds = state.selectedFileIds.intersect(validIds),
+            isScanning = false,
+            scanProgress = 0f,
+            lastScanTimeLabel = "Actualizado $timeLabel",
+          )
+        }
+      } catch (t: Throwable) {
+        val errorText = "Error al escanear almacenamiento: ${t.localizedMessage ?: t::class.java.simpleName}"
+        _uiState.update {
+          it.copy(
+            isScanning = false,
+            scanProgress = 0f,
+            lastErrorMessage = errorText,
+            statusMessage = errorText,
+          )
+        }
       }
     }
   }

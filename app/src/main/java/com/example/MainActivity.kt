@@ -4,9 +4,11 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import androidx.core.app.ActivityCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -79,10 +81,18 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
       onResult = { uri -> viewModel.onFolderTreeGranted(uri) },
     )
 
+  val activity = context as? Activity
   val permissionsLauncher =
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.RequestMultiplePermissions(),
-      onResult = { results -> viewModel.onPermissionsResult(results) },
+      onResult = { results ->
+        val canShowRationale =
+          activity != null &&
+            viewModel.requiredStoragePermissions().any { perm ->
+              ActivityCompat.shouldShowRequestPermissionRationale(activity, perm)
+            }
+        viewModel.onPermissionsResult(results, canShowRationale)
+      },
     )
 
   val mediaDeleteLauncher =
@@ -170,7 +180,7 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
               HomeScreen(
                 uiState = uiState,
                 onScanClick = {
-                  if (!uiState.isDemoMode && !viewModel.hasMediaPermissions()) {
+                  if (!uiState.isDemoMode && !viewModel.hasMediaPermissions() && !uiState.permissionPermanentlyBlocked) {
                     permissionsLauncher.launch(viewModel.requiredStoragePermissions())
                   } else {
                     viewModel.refreshStorage(animate = true)
@@ -179,6 +189,7 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
                 onRequestPermissionsClick = {
                   permissionsLauncher.launch(viewModel.requiredStoragePermissions())
                 },
+                onOpenAppSettingsClick = { openAppDetailsSettings(context) },
                 onConnectFolderClick = { folderPickerLauncher.launch(null) },
                 onDisconnectFolder = viewModel::disconnectFolder,
                 onToggleDemoMode = viewModel::setDemoMode,
@@ -251,3 +262,15 @@ private fun openSystemStorageSettings(context: Context) {
     }
   }
 }
+
+private fun openAppDetailsSettings(context: Context) {
+  val intent =
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+      data = Uri.fromParts("package", context.packageName, null)
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+  if (intent.resolveActivity(context.packageManager) != null) {
+    context.startActivity(intent)
+  }
+}
+

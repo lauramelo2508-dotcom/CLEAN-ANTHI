@@ -107,6 +107,8 @@ data class CleanAnthiUiState(
   val isDemoMode: Boolean = false,
   val hasStoragePermission: Boolean = false,
   val permissionDenied: Boolean = false,
+  val permissionPermanentlyBlocked: Boolean = false,
+  val lastErrorMessage: String? = null,
   val pendingMediaDeleteSender: android.content.IntentSender? = null,
   val statusMessage: String? = null,
 )

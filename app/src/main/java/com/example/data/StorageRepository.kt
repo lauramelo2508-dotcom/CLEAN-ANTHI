@@ -53,6 +53,7 @@ class StorageRepository(private val context: Context) {
         arrayOf(
           Manifest.permission.READ_MEDIA_IMAGES,
           Manifest.permission.READ_MEDIA_VIDEO,
+          Manifest.permission.READ_MEDIA_AUDIO,
         )
       Build.VERSION.SDK_INT <= Build.VERSION_CODES.P ->
         arrayOf(
@@ -66,7 +67,11 @@ class StorageRepository(private val context: Context) {
   fun hasMediaPermissions(): Boolean {
     val perms =
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+        listOf(
+          Manifest.permission.READ_MEDIA_IMAGES,
+          Manifest.permission.READ_MEDIA_VIDEO,
+          Manifest.permission.READ_MEDIA_AUDIO,
+        )
       } else {
         listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
       }
@@ -164,6 +169,12 @@ class StorageRepository(private val context: Context) {
           uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
           forcedCategory = FileCategory.IMAGE,
           defaultFolder = "Pictures",
+          sink = scannedFiles,
+        )
+        scanMediaStoreCollection(
+          uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+          forcedCategory = FileCategory.OTHER,
+          defaultFolder = "Music",
           sink = scannedFiles,
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
