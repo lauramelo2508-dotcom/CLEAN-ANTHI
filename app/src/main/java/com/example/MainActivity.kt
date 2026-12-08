@@ -116,7 +116,7 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
     lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
       if (!askedPermissionsOnLaunch && !viewModel.hasAllMediaPermissions()) {
         askedPermissionsOnLaunch = true
-        permissionsLauncher.launch(viewModel.requiredStoragePermissions())
+        permissionsLauncher.launch(viewModel.permissionsToRequestOnScan())
       }
     }
   }
@@ -190,13 +190,13 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
                 uiState = uiState,
                 onScanClick = {
                   if (!viewModel.hasAllMediaPermissions()) {
-                    permissionsLauncher.launch(viewModel.requiredStoragePermissions())
+                    permissionsLauncher.launch(viewModel.permissionsToRequestOnScan())
                   } else {
                     viewModel.refreshStorage(animate = true)
                   }
                 },
                 onRequestPermissionsClick = {
-                  permissionsLauncher.launch(viewModel.requiredStoragePermissions())
+                  permissionsLauncher.launch(viewModel.permissionsToRequestOnScan())
                 },
                 onConnectFolderClick = { folderPickerLauncher.launch(null) },
                 onDisconnectFolder = viewModel::disconnectFolder,
@@ -215,14 +215,14 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
                 onClearSelection = viewModel::clearSelection,
                 onRequestDelete = {
                   if (!viewModel.hasMediaPermissions()) {
-                    permissionsLauncher.launch(viewModel.requiredStoragePermissions())
+                    permissionsLauncher.launch(viewModel.permissionsToRequestOnScan())
                   } else {
                     viewModel.requestDeleteSelected()
                   }
                 },
                 onScanRealClick = {
                   if (!viewModel.hasAllMediaPermissions()) {
-                    permissionsLauncher.launch(viewModel.requiredStoragePermissions())
+                    permissionsLauncher.launch(viewModel.permissionsToRequestOnScan())
                   } else {
                     viewModel.refreshStorage(animate = true)
                   }

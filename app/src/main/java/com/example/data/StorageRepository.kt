@@ -47,6 +47,8 @@ class StorageRepository(private val context: Context) {
   data class PermissionStatus(
     val anyGranted: Boolean,
     val allGranted: Boolean,
+    val hasFullImages: Boolean,
+    val hasPartialVisualOnly: Boolean,
     val summaryLabel: String,
     val missingLabels: List<String>,
   )
@@ -68,6 +70,30 @@ class StorageRepository(private val context: Context) {
     }
   }
 
+  fun permissionsToRequestOnScan(): Array<String> {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val missing =
+        requiredStoragePermissions().filter { perm ->
+          ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
+        }
+      if (missing.isNotEmpty()) {
+        // Always include READ_MEDIA_VIDEO alongside READ_MEDIA_IMAGES on Android 14+ when visual access is partial/missing
+        // so the system visual permission sheet lets the user switch to full photo/image access.
+        val needsVisualPrompt =
+          Manifest.permission.READ_MEDIA_IMAGES in missing ||
+            Manifest.permission.READ_MEDIA_VIDEO in missing
+        return if (needsVisualPrompt) {
+          (missing + listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO))
+            .distinct()
+            .toTypedArray()
+        } else {
+          missing.toTypedArray()
+        }
+      }
+    }
+    return requiredStoragePermissions()
+  }
+
   fun readPermissionStatus(): PermissionStatus {
     val required = requiredStoragePermissions()
     val grantedMap =
@@ -81,22 +107,21 @@ class StorageRepository(private val context: Context) {
           Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
         ) == PackageManager.PERMISSION_GRANTED
 
-    val effectiveImagesOrVideo =
-      visualSelectedGranted ||
-        grantedMap[Manifest.permission.READ_MEDIA_IMAGES] == true ||
-        grantedMap[Manifest.permission.READ_MEDIA_VIDEO] == true
+    val hasFullImages =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        grantedMap[Manifest.permission.READ_MEDIA_IMAGES] == true
+      } else {
+        grantedMap[Manifest.permission.READ_EXTERNAL_STORAGE] == true
+      }
+
+    val hasPartialVisualOnly = visualSelectedGranted && !hasFullImages
 
     val anyGranted = grantedMap.values.any { it } || visualSelectedGranted
-    val allGranted =
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        effectiveImagesOrVideo && grantedMap[Manifest.permission.READ_MEDIA_AUDIO] == true
-      } else {
-        grantedMap.values.all { it }
-      }
+    val allGranted = grantedMap.values.all { it }
 
     fun shortName(perm: String): String =
       when (perm) {
-        Manifest.permission.READ_MEDIA_IMAGES -> "Imágenes"
+        Manifest.permission.READ_MEDIA_IMAGES -> "Imágenes completas"
         Manifest.permission.READ_MEDIA_VIDEO -> "Videos"
         Manifest.permission.READ_MEDIA_AUDIO -> "Audio"
         Manifest.permission.READ_EXTERNAL_STORAGE -> "Lectura de almacenamiento"
@@ -106,21 +131,16 @@ class StorageRepository(private val context: Context) {
 
     val missing =
       grantedMap
-        .filter { (perm, ok) ->
-          !ok &&
-            !(visualSelectedGranted &&
-              (perm == Manifest.permission.READ_MEDIA_IMAGES ||
-                perm == Manifest.permission.READ_MEDIA_VIDEO))
-        }
+        .filter { (_, ok) -> !ok }
         .keys
         .map(::shortName)
 
     val label =
       when {
-        allGranted && visualSelectedGranted ->
-          "Acceso parcial (fotos/videos seleccionados) + Audio • Android API ${Build.VERSION.SDK_INT}"
         allGranted ->
-          "Permisos concedidos • Android API ${Build.VERSION.SDK_INT}"
+          "Permisos completos concedidos • Android API ${Build.VERSION.SDK_INT}"
+        hasPartialVisualOnly ->
+          "Acceso parcial (fotos/videos seleccionados; falta ${missing.joinToString(", ")}) • Android API ${Build.VERSION.SDK_INT}"
         anyGranted ->
           "Permisos parciales (faltan: ${missing.joinToString(", ")}) • Android API ${Build.VERSION.SDK_INT}"
         else ->
@@ -130,6 +150,8 @@ class StorageRepository(private val context: Context) {
     return PermissionStatus(
       anyGranted = anyGranted,
       allGranted = allGranted,
+      hasFullImages = hasFullImages,
+      hasPartialVisualOnly = hasPartialVisualOnly,
       summaryLabel = label,
       missingLabels = missing,
     )
@@ -211,9 +233,17 @@ class StorageRepository(private val context: Context) {
     }
   }
 
+  private data class CollectionQueryStats(
+    val cursorNull: Boolean = false,
+    val rawRows: Int = 0,
+    val addedCount: Int = 0,
+    val error: String? = null,
+  )
+
   data class ScanResult(
     val breakdown: StorageBreakdown,
     val files: List<CleanableFile>,
+    val imagesQueryStatus: String,
     val warningOrError: String? = null,
   )
 
@@ -223,28 +253,32 @@ class StorageRepository(private val context: Context) {
       val scannedFiles = mutableListOf<CleanableFile>()
       val scanErrors = mutableListOf<String>()
 
-      // 1. Always attempt MediaStore queries so granted or OS-accessible collections load immediately
+      // 1. Always attempt MediaStore queries with independent per-collection quotas so Videos never blocks Images/Docs
       scanMediaStoreCollection(
         uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
         forcedCategory = FileCategory.VIDEO,
         defaultFolder = "Movies",
         sourceLabel = "Videos",
+        maxItems = 3000,
         sink = scannedFiles,
         errors = scanErrors,
       )
-      scanMediaStoreCollection(
-        uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-        forcedCategory = FileCategory.IMAGE,
-        defaultFolder = "Pictures",
-        sourceLabel = "Imágenes",
-        sink = scannedFiles,
-        errors = scanErrors,
-      )
+      val imagesStats =
+        scanMediaStoreCollection(
+          uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+          forcedCategory = FileCategory.IMAGE,
+          defaultFolder = "Pictures",
+          sourceLabel = "Imágenes",
+          maxItems = 5000,
+          sink = scannedFiles,
+          errors = scanErrors,
+        )
       scanMediaStoreCollection(
         uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
         forcedCategory = FileCategory.OTHER,
         defaultFolder = "Music",
         sourceLabel = "Audio",
+        maxItems = 2000,
         sink = scannedFiles,
         errors = scanErrors,
       )
@@ -254,15 +288,18 @@ class StorageRepository(private val context: Context) {
           forcedCategory = FileCategory.DOCUMENT_ARCHIVE,
           defaultFolder = "Download",
           sourceLabel = "Descargas",
+          maxItems = 2000,
           sink = scannedFiles,
           errors = scanErrors,
         )
       }
       scanMediaStoreFilesDocs(scannedFiles, scanErrors)
 
-      // 2. Scan public Download & Documents directories when directly readable
+      // 2. Scan public Download, Pictures & Documents directories when directly readable
       scanPublicDirectory(Environment.DIRECTORY_DOWNLOADS, "Download", scannedFiles)
       scanPublicDirectory(Environment.DIRECTORY_DOCUMENTS, "Documents", scannedFiles)
+      scanPublicDirectory(Environment.DIRECTORY_PICTURES, "Pictures", scannedFiles)
+      scanPublicDirectory(Environment.DIRECTORY_DCIM, "DCIM", scannedFiles)
 
       // 3. Scan all SAF folders explicitly authorized by the user
       val persistedTrees = context.contentResolver.persistedUriPermissions.filter { it.isReadPermission }
@@ -287,11 +324,28 @@ class StorageRepository(private val context: Context) {
       val annotatedFiles = annotateDuplicates(deduplicated)
       val breakdown = buildBreakdown(capacity = capacity, files = annotatedFiles)
       val permStatus = readPermissionStatus()
+
+      val imagesQueryStatus =
+        when {
+          imagesStats.error != null ->
+            "Consulta MediaStore.Images falló: ${imagesStats.error}"
+          imagesStats.cursorNull ->
+            "MediaStore.Images devolvió cursor nulo (sin permiso de lectura)."
+          permStatus.hasPartialVisualOnly ->
+            "MediaStore.Images devolvió ${imagesStats.rawRows} fila(s) en modo selección parcial • Total imágenes/capturas: ${breakdown.imagesCount} (${formatBytes(breakdown.imagesBytes)})."
+          !permStatus.hasFullImages ->
+            "Sin permiso completo de Imágenes (MediaStore.Images devolvió ${imagesStats.rawRows} fila(s)) • Total: ${breakdown.imagesCount} (${formatBytes(breakdown.imagesBytes)})."
+          else ->
+            "MediaStore.Images devolvió ${imagesStats.rawRows} fila(s) • Total imágenes/capturas: ${breakdown.imagesCount} (${formatBytes(breakdown.imagesBytes)})."
+        }
+
       val diagnostic =
         when {
           !permStatus.anyGranted && annotatedFiles.isEmpty() ->
             "Permisos de almacenamiento/medios no concedidos (${permStatus.missingLabels.joinToString(", ")}). Toca Reintentar permisos."
           scanErrors.isNotEmpty() -> scanErrors.joinToString(" | ")
+          !permStatus.hasFullImages ->
+            "Acceso a Imágenes incompleto (${permStatus.missingLabels.joinToString(", ")}). Toca 'Escanear Almacenamiento Real' o 'Completar permisos' para habilitar todas las fotos y capturas."
           permStatus.anyGranted && annotatedFiles.isEmpty() ->
             "Permisos activos (${permStatus.summaryLabel}), pero MediaStore devolvió 0 archivos reales en este dispositivo/emulador."
           else -> null
@@ -299,6 +353,7 @@ class StorageRepository(private val context: Context) {
       ScanResult(
         breakdown = breakdown,
         files = annotatedFiles.sortedByDescending { it.sizeBytes },
+        imagesQueryStatus = imagesQueryStatus,
         warningOrError = diagnostic,
       )
     }
@@ -516,10 +571,10 @@ class StorageRepository(private val context: Context) {
     forcedCategory: FileCategory?,
     defaultFolder: String,
     sourceLabel: String,
+    maxItems: Int,
     sink: MutableList<CleanableFile>,
     errors: MutableList<String>,
-  ) {
-    if (sink.size >= 2000) return
+  ): CollectionQueryStats {
     val relativeCol =
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.MediaColumns.RELATIVE_PATH
       else MediaStore.MediaColumns.DATA
@@ -535,7 +590,9 @@ class StorageRepository(private val context: Context) {
       )
 
     var cursor: Cursor? = null
-    try {
+    var rawRows = 0
+    var addedCount = 0
+    return try {
       cursor =
         context.contentResolver.query(
           uri,
@@ -544,7 +601,9 @@ class StorageRepository(private val context: Context) {
           null,
           "${MediaStore.MediaColumns.SIZE} DESC",
         )
-      if (cursor == null) return
+      if (cursor == null) {
+        return CollectionQueryStats(cursorNull = true)
+      }
       val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
       val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
       val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
@@ -552,11 +611,17 @@ class StorageRepository(private val context: Context) {
       val dateCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
       val relCol = cursor.getColumnIndex(relativeCol)
 
-      while (cursor.moveToNext() && sink.size < 2000) {
+      while (cursor.moveToNext() && addedCount < maxItems) {
+        rawRows++
         val mediaId = cursor.getLong(idCol)
-        val name = cursor.getString(nameCol) ?: continue
-        val mime = cursor.getString(mimeCol) ?: guessMimeFromName(name)
+        val rawName = cursor.getString(nameCol)
         val itemUri = ContentUris.withAppendedId(uri, mediaId)
+        val rawFolder = if (relCol >= 0) cursor.getString(relCol) else null
+        val name =
+          rawName?.takeIf { it.isNotBlank() }
+            ?: rawFolder?.let { File(it).name }?.takeIf { it.isNotBlank() }
+            ?: "archivo_$mediaId"
+        val mime = cursor.getString(mimeCol) ?: guessMimeFromName(name)
         var size = if (!cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
         if (size <= 0L) {
           size = queryUriLength(itemUri)
@@ -564,7 +629,6 @@ class StorageRepository(private val context: Context) {
         if (size <= 0L) continue
         val dateSec = cursor.getLong(dateCol)
         val modifiedMs = if (dateSec > 0L) dateSec * 1000L else System.currentTimeMillis()
-        val rawFolder = if (relCol >= 0) cursor.getString(relCol) else null
         val folderPath =
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             rawFolder?.trimEnd('/')?.ifBlank { defaultFolder } ?: defaultFolder
@@ -585,9 +649,13 @@ class StorageRepository(private val context: Context) {
             isScreenshot = isScreenshotFile(name, folderPath),
           )
         )
+        addedCount++
       }
+      CollectionQueryStats(rawRows = rawRows, addedCount = addedCount)
     } catch (t: Throwable) {
-      errors.add("$sourceLabel: ${t.javaClass.simpleName}: ${t.localizedMessage ?: "error de lectura"}")
+      val errMsg = "${t.javaClass.simpleName}: ${t.localizedMessage ?: "error de lectura"}"
+      errors.add("$sourceLabel: $errMsg")
+      CollectionQueryStats(rawRows = rawRows, addedCount = addedCount, error = errMsg)
     } finally {
       cursor?.close()
     }
@@ -607,7 +675,6 @@ class StorageRepository(private val context: Context) {
     sink: MutableList<CleanableFile>,
     errors: MutableList<String>,
   ) {
-    if (sink.size >= 2000) return
     val filesUri = MediaStore.Files.getContentUri("external")
     val relativeCol =
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.MediaColumns.RELATIVE_PATH
@@ -627,6 +694,7 @@ class StorageRepository(private val context: Context) {
       "${MediaStore.Files.FileColumns.MEDIA_TYPE} = ${MediaStore.Files.FileColumns.MEDIA_TYPE_NONE} OR ${MediaStore.Files.FileColumns.MEDIA_TYPE} = ${MediaStore.Files.FileColumns.MEDIA_TYPE_DOCUMENT}"
 
     var cursor: Cursor? = null
+    var addedCount = 0
     try {
       cursor =
         context.contentResolver.query(
@@ -644,7 +712,7 @@ class StorageRepository(private val context: Context) {
       val dateCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
       val relCol = cursor.getColumnIndex(relativeCol)
 
-      while (cursor.moveToNext() && sink.size < 2000) {
+      while (cursor.moveToNext() && addedCount < 2500) {
         val mediaId = cursor.getLong(idCol)
         val name = cursor.getString(nameCol) ?: continue
         val mime = cursor.getString(mimeCol) ?: guessMimeFromName(name)
@@ -676,6 +744,7 @@ class StorageRepository(private val context: Context) {
             isScreenshot = isScreenshotFile(name, folderPath),
           )
         )
+        addedCount++
       }
     } catch (t: Throwable) {
       errors.add("Documentos: ${t.javaClass.simpleName}: ${t.localizedMessage ?: "error de lectura"}")
@@ -689,12 +758,11 @@ class StorageRepository(private val context: Context) {
     label: String,
     sink: MutableList<CleanableFile>,
   ) {
-    if (sink.size >= 2000) return
     try {
       @Suppress("DEPRECATION")
       val dir = Environment.getExternalStoragePublicDirectory(publicDirType)
       if (dir == null || !dir.exists() || !dir.isDirectory || !dir.canRead()) return
-      dir.walkTopDown().maxDepth(3).filter { it.isFile && it.length() > 0L }.take(300).forEach { file ->
+      dir.walkTopDown().maxDepth(4).filter { it.isFile && it.length() > 0L }.take(600).forEach { file ->
         val rel =
           file.parentFile?.relativeToOrNull(dir)?.path?.takeIf { it.isNotBlank() }?.let { "$label/$it" }
             ?: label
@@ -727,12 +795,20 @@ class StorageRepository(private val context: Context) {
     var docs = 0L
     var scannedOther = 0L
     var totalScannedBytes = 0L
+    var videosCount = 0
+    var imagesCount = 0
 
     for (file in files) {
       totalScannedBytes += file.sizeBytes
       when (file.category) {
-        FileCategory.VIDEO -> videos += file.sizeBytes
-        FileCategory.IMAGE -> images += file.sizeBytes
+        FileCategory.VIDEO -> {
+          videos += file.sizeBytes
+          videosCount++
+        }
+        FileCategory.IMAGE -> {
+          images += file.sizeBytes
+          imagesCount++
+        }
         FileCategory.DOCUMENT_ARCHIVE -> docs += file.sizeBytes
         FileCategory.OTHER -> scannedOther += file.sizeBytes
       }
@@ -751,6 +827,8 @@ class StorageRepository(private val context: Context) {
       otherBytes = remainderOther,
       scannedFilesCount = files.size,
       scannedFilesBytes = totalScannedBytes,
+      videosCount = videosCount,
+      imagesCount = imagesCount,
     )
   }
 

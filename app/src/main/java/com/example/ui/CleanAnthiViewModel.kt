@@ -46,6 +46,8 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
 
   fun requiredStoragePermissions(): Array<String> = repository.requiredStoragePermissions()
 
+  fun permissionsToRequestOnScan(): Array<String> = repository.permissionsToRequestOnScan()
+
   fun hasMediaPermissions(): Boolean = repository.hasMediaPermissions()
 
   fun hasAllMediaPermissions(): Boolean = repository.hasAllMediaPermissions()
@@ -64,8 +66,10 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
     val reasonMsg =
       when {
         allGranted -> null
+        permStatus.hasPartialVisualOnly ->
+          "Acceso parcial activo (solo elementos elegidos). Falta permiso completo de Imágenes para ver todas las fotos y capturas."
         anyGranted ->
-          "Acceso parcial concedido. Faltan permisos: $deniedNames. Toca 'Reintentar permiso' para completar el acceso."
+          "Acceso parcial concedido. Faltan permisos: $deniedNames. Toca 'Completar / Reintentar permisos'."
         permanentlyBlocked ->
           "Android bloqueó el cuadro de permisos tras rechazos previos ($deniedNames). Toca 'Reintentar permiso' o autoriza una carpeta abajo."
         else ->
@@ -127,6 +131,7 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
             hasStoragePermission = permStatus.anyGranted,
             hasAllStoragePermissions = permStatus.allGranted,
             permissionStatusLabel = permStatus.summaryLabel,
+            imagesQueryStatus = scanResult.imagesQueryStatus,
             permissionDenied = if (permStatus.anyGranted) false else state.permissionDenied,
             permissionPermanentlyBlocked =
               if (permStatus.anyGranted) false else state.permissionPermanentlyBlocked,
@@ -281,6 +286,7 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
         current.copy(
           breakdown = scanResult.breakdown,
           allFiles = scanResult.files,
+          imagesQueryStatus = scanResult.imagesQueryStatus,
           selectedFileIds = current.selectedFileIds - result.deletedIds,
           pendingDeleteIds = emptySet(),
           isDeleting = false,
@@ -309,6 +315,7 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
         current.copy(
           breakdown = scanResult.breakdown,
           allFiles = scanResult.files,
+          imagesQueryStatus = scanResult.imagesQueryStatus,
           selectedFileIds = if (approved) current.selectedFileIds - ids else current.selectedFileIds,
           pendingMediaDeleteSender = null,
           isDeleting = false,

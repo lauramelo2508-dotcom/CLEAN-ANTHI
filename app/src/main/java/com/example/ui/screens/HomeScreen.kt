@@ -407,14 +407,14 @@ private fun CategoryBreakdownCard(breakdown: StorageBreakdown) {
 
       CategoryRow(
         icon = Icons.Filled.Videocam,
-        label = "Videos",
+        label = "Videos (${breakdown.videosCount})",
         bytes = breakdown.videosBytes,
         color = AnthiCyan,
       )
       Spacer(modifier = Modifier.height(10.dp))
       CategoryRow(
         icon = Icons.Filled.Image,
-        label = "Imágenes / Capturas",
+        label = "Imágenes / Capturas (${breakdown.imagesCount})",
         bytes = breakdown.imagesBytes,
         color = AnthiEmerald,
       )
@@ -537,6 +537,14 @@ private fun PermissionAndScanStatusCard(
         fontFamily = JetBrainsMono,
         fontSize = 12.sp,
         color = AnthiCyan,
+      )
+      Spacer(modifier = Modifier.height(4.dp))
+      Text(
+        text = uiState.imagesQueryStatus,
+        fontFamily = JetBrainsMono,
+        fontSize = 11.sp,
+        color = AnthiEmerald,
+        modifier = Modifier.testTag("images_query_status_text"),
       )
 
       if (!uiState.lastErrorMessage.isNullOrBlank()) {

@@ -77,6 +77,8 @@ data class StorageBreakdown(
   val otherBytes: Long = 0L,
   val scannedFilesCount: Int = 0,
   val scannedFilesBytes: Long = 0L,
+  val videosCount: Int = 0,
+  val imagesCount: Int = 0,
 ) {
   val usedFraction: Float
     get() = if (totalBytes > 0L) (usedBytes.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f) else 0f
@@ -106,6 +108,7 @@ data class CleanAnthiUiState(
   val hasStoragePermission: Boolean = false,
   val hasAllStoragePermissions: Boolean = false,
   val permissionStatusLabel: String = "Verificando permisos…",
+  val imagesQueryStatus: String = "Sin consulta de imágenes aún",
   val permissionDenied: Boolean = false,
   val permissionPermanentlyBlocked: Boolean = false,
   val lastErrorMessage: String? = null,
