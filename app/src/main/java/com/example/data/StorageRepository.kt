@@ -414,6 +414,9 @@ class StorageRepository(private val context: Context) {
     val errorMessage: String? = null,
   )
 
+  fun isProtectedWhatsAppItem(name: String, folderPath: String): Boolean =
+    isProtectedChatOrBackup(name, folderPath)
+
   fun isMediaStoreBatchCapableUri(contentUri: String?): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || contentUri.isNullOrBlank()) return false
     val uri = Uri.parse(contentUri)
@@ -425,6 +428,7 @@ class StorageRepository(private val context: Context) {
 
   suspend fun deleteDirectBatch(filesBatch: List<CleanableFile>): BatchDeleteOutcome =
     withContext(Dispatchers.IO) {
+      val safeBatch = filesBatch.filterNot { isProtectedChatOrBackup(it.name, it.folderPath) }
       val deletedIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
       val fallbackMedia = java.util.Collections.synchronizedList(mutableListOf<CleanableFile>())
       val deletedBytes = java.util.concurrent.atomic.AtomicLong(0L)
@@ -433,8 +437,8 @@ class StorageRepository(private val context: Context) {
       val senderLock = Any()
 
       coroutineScope {
-        filesBatch
-          .chunked(8)
+        safeBatch
+          .chunked(16)
           .forEach { miniGroup ->
             miniGroup
               .map { item ->
@@ -510,7 +514,8 @@ class StorageRepository(private val context: Context) {
     }
 
   fun createGroupedMediaDeleteRequest(files: List<CleanableFile>): GroupedMediaDeleteRequest {
-    if (files.isEmpty()) {
+    val safeFiles = files.filterNot { isProtectedChatOrBackup(it.name, it.folderPath) }
+    if (safeFiles.isEmpty()) {
       return GroupedMediaDeleteRequest(null, emptyList(), emptyList())
     }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
@@ -518,23 +523,23 @@ class StorageRepository(private val context: Context) {
         intentSender = null,
         batchFiles = emptyList(),
         remainingFiles = emptyList(),
-        errorMessage = "${files.size} archivo(s) protegidos por el sistema Android.",
+        errorMessage = "${safeFiles.size} archivo(s) protegidos por el sistema Android.",
       )
     }
 
-    var chunkSize = files.size.coerceAtMost(500)
+    var chunkSize = safeFiles.size.coerceAtMost(500)
     while (chunkSize >= 1) {
-      val batch = files.take(chunkSize)
+      val batch = safeFiles.take(chunkSize)
       val uris = batch.mapNotNull { it.contentUri?.let(Uri::parse) }
       if (uris.isEmpty()) {
-        return GroupedMediaDeleteRequest(null, emptyList(), files.drop(chunkSize))
+        return GroupedMediaDeleteRequest(null, emptyList(), safeFiles.drop(chunkSize))
       }
       try {
         val sender = MediaStore.createDeleteRequest(context.contentResolver, uris).intentSender
         return GroupedMediaDeleteRequest(
           intentSender = sender,
           batchFiles = batch,
-          remainingFiles = files.drop(batch.size),
+          remainingFiles = safeFiles.drop(batch.size),
         )
       } catch (t: Throwable) {
         if (chunkSize == 1) {

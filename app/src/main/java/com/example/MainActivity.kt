@@ -115,6 +115,7 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
 
   LaunchedEffect(lifecycleOwner) {
     lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      viewModel.onAppResumed()
       if (!askedPermissionsOnLaunch && !viewModel.hasAllMediaPermissions()) {
         askedPermissionsOnLaunch = true
         permissionsLauncher.launch(viewModel.permissionsToRequestOnScan())

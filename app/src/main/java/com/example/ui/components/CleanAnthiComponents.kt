@@ -671,12 +671,12 @@ fun CleaningSweepOverlay(
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {
           Box(
-            modifier = Modifier.size(164.dp),
+            modifier = Modifier.size(176.dp),
             contentAlignment = Alignment.Center,
           ) {
             // Vector circular progress ring wrapping the Clean ANTHI emblem
             Canvas(modifier = Modifier.fillMaxSize()) {
-              val strokePx = 10.dp.toPx()
+              val strokePx = 11.dp.toPx()
               val arcDiameter = size.minDimension - strokePx
               val arcTopLeft = Offset(strokePx / 2f, strokePx / 2f)
               val arcSize = Size(arcDiameter, arcDiameter)
@@ -711,8 +711,8 @@ fun CleaningSweepOverlay(
                 val cx = size.width / 2f + (radius * cos(tipRad)).toFloat()
                 val cy = size.height / 2f + (radius * sin(tipRad)).toFloat()
                 drawCircle(
-                  color = Color.White.copy(alpha = 0.9f),
-                  radius = strokePx * 0.38f,
+                  color = Color.White.copy(alpha = 0.92f),
+                  radius = strokePx * 0.4f,
                   center = Offset(cx, cy),
                 )
               }
@@ -721,10 +721,10 @@ fun CleaningSweepOverlay(
             // Clean ANTHI shield + broom emblem with natural sweeping motion
             Box(
               modifier =
-                Modifier.size(130.dp)
+                Modifier.size(140.dp)
                   .clip(CircleShape)
                   .background(Color(0xFF091221))
-                  .border(1.dp, AnthiEmerald.copy(alpha = 0.35f), CircleShape),
+                  .border(1.5.dp, AnthiEmerald.copy(alpha = 0.4f), CircleShape),
               contentAlignment = Alignment.Center,
             ) {
               Image(
@@ -734,11 +734,11 @@ fun CleaningSweepOverlay(
                 modifier =
                   Modifier.fillMaxSize()
                     .graphicsLayer {
-                      scaleX = 1.16f + (1f - kotlin.math.abs(sweepPhase)) * 0.03f
-                      scaleY = 1.16f + (1f - kotlin.math.abs(sweepPhase)) * 0.03f
-                      translationX = sweepPhase * 7.dp.toPx()
-                      translationY = 6.dp.toPx() - kotlin.math.abs(sweepPhase) * 2.dp.toPx()
-                      rotationZ = sweepPhase * 7.5f
+                      scaleX = 1.18f + (1f - kotlin.math.abs(sweepPhase)) * 0.03f
+                      scaleY = 1.18f + (1f - kotlin.math.abs(sweepPhase)) * 0.03f
+                      translationX = sweepPhase * 7.5.dp.toPx()
+                      translationY = 6.dp.toPx() - kotlin.math.abs(sweepPhase) * 2.5.dp.toPx()
+                      rotationZ = sweepPhase * 8f
                     },
               )
 
@@ -752,7 +752,7 @@ fun CleaningSweepOverlay(
                       colors =
                         listOf(
                           Color.Transparent,
-                          AnthiCyan.copy(alpha = 0.18f),
+                          AnthiCyan.copy(alpha = 0.2f),
                           Color.Transparent,
                         ),
                       start = Offset(startX, 0f),
@@ -769,7 +769,7 @@ fun CleaningSweepOverlay(
             text = "$percent%",
             fontFamily = JetBrainsMono,
             fontWeight = FontWeight.Bold,
-            fontSize = 32.sp,
+            fontSize = 34.sp,
             color = AnthiEmerald,
             modifier = Modifier.testTag("cleaning_percent_text"),
           )
@@ -786,13 +786,20 @@ fun CleaningSweepOverlay(
           Text(
             text =
               if (totalCount > 0) {
-                "$processedCount de $totalCount archivo(s) procesados"
+                "$processedCount de $totalCount archivo(s) • por lotes"
               } else {
                 "Actualizando contadores reales del dispositivo…"
               },
             fontFamily = JetBrainsMono,
             fontSize = 12.sp,
             color = AnthiTextSecondary,
+            textAlign = TextAlign.Center,
+          )
+          Spacer(modifier = Modifier.height(4.dp))
+          Text(
+            text = "La limpieza continúa si cambias de app o apagas la pantalla",
+            style = MaterialTheme.typography.labelSmall,
+            color = AnthiTextMuted,
             textAlign = TextAlign.Center,
           )
         }

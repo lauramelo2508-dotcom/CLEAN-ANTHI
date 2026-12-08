@@ -4,6 +4,8 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.CleanupEngine
+import com.example.data.CleanupSnapshot
 import com.example.data.StorageRepository
 import com.example.model.AppTab
 import com.example.model.CleanAnthiUiState
@@ -21,23 +23,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.yield
 
 class CleanAnthiViewModel(application: Application) : AndroidViewModel(application) {
 
   private val repository = StorageRepository(application.applicationContext)
+  private val cleanupEngine = CleanupEngine.getInstance(application.applicationContext)
 
   private val _uiState = MutableStateFlow(CleanAnthiUiState())
   val uiState: StateFlow<CleanAnthiUiState> = _uiState.asStateFlow()
 
-  private var pendingMediaDeleteQueue: List<CleanableFile> = emptyList()
-  private var currentMediaBatchFiles: List<CleanableFile> = emptyList()
-  private var deleteTotalCount: Int = 0
-  private var deleteProcessedCount: Int = 0
-  private var deleteAccumulatedCount: Int = 0
-  private var deleteAccumulatedBytes: Long = 0L
-  private var deleteAccumulatedFailed: Int = 0
-  private var deleteErrorMessages: MutableList<String> = mutableListOf()
+  private var isRunningFinalRescan: Boolean = false
 
   init {
     val permStatus = repository.readPermissionStatus()
@@ -48,7 +43,162 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
         permissionStatusLabel = permStatus.summaryLabel,
       )
     }
-    refreshStorage(animate = false)
+    observeCleanupEngine()
+    val currentSnap = cleanupEngine.snapshot.value
+    if (!currentSnap.isDeleting && !currentSnap.needsFinalRescan) {
+      refreshStorage(animate = false)
+    }
+  }
+
+  fun onAppResumed() {
+    cleanupEngine.restoreFromDiskIfNeeded()
+    val permStatus = repository.readPermissionStatus()
+    _uiState.update { state ->
+      val deletedIds = cleanupEngine.snapshot.value.deletedIds
+      val filtered =
+        if (deletedIds.isNotEmpty()) {
+          state.allFiles.filterNot { it.id in deletedIds }
+        } else {
+          state.allFiles
+        }
+      val breakdown =
+        if (filtered.size != state.allFiles.size) {
+          repository.recalculateBreakdown(filtered, useCachedCapacity = true)
+        } else {
+          state.breakdown
+        }
+      state.copy(
+        allFiles = filtered,
+        breakdown = breakdown,
+        selectedFileIds = state.selectedFileIds - deletedIds,
+        hasStoragePermission = permStatus.anyGranted,
+        hasAllStoragePermissions = permStatus.allGranted,
+        permissionStatusLabel = permStatus.summaryLabel,
+      )
+    }
+  }
+
+  private fun observeCleanupEngine() {
+    viewModelScope.launch {
+      cleanupEngine.snapshot.collect { snap ->
+        applyCleanupSnapshot(snap)
+      }
+    }
+  }
+
+  private fun applyCleanupSnapshot(snap: CleanupSnapshot) {
+    if (snap.needsFinalRescan) {
+      _uiState.update { state ->
+        val remaining =
+          if (snap.deletedIds.isNotEmpty()) {
+            state.allFiles.filterNot { it.id in snap.deletedIds }
+          } else {
+            state.allFiles
+          }
+        val breakdown =
+          if (remaining.size != state.allFiles.size) {
+            repository.recalculateBreakdown(remaining, useCachedCapacity = true)
+          } else {
+            state.breakdown
+          }
+        state.copy(
+          allFiles = remaining,
+          breakdown = breakdown,
+          selectedFileIds = state.selectedFileIds - snap.deletedIds,
+          pendingDeleteIds = emptySet(),
+          pendingMediaDeleteSender = null,
+          isDeleting = true,
+          deleteProgress = 1f,
+          deleteProcessedCount = snap.totalCount.coerceAtLeast(snap.processedCount),
+          deleteTotalCount = snap.totalCount,
+        )
+      }
+      if (!isRunningFinalRescan) {
+        isRunningFinalRescan = true
+        viewModelScope.launch {
+          runSingleFinalRescan(snap)
+        }
+      }
+      return
+    }
+
+    if (snap.isDeleting) {
+      _uiState.update { state ->
+        val remaining =
+          if (snap.deletedIds.isNotEmpty()) {
+            state.allFiles.filterNot { it.id in snap.deletedIds }
+          } else {
+            state.allFiles
+          }
+        val breakdown =
+          if (remaining.size != state.allFiles.size) {
+            repository.recalculateBreakdown(remaining, useCachedCapacity = true)
+          } else {
+            state.breakdown
+          }
+        state.copy(
+          allFiles = remaining,
+          breakdown = breakdown,
+          selectedFileIds = state.selectedFileIds - snap.deletedIds,
+          pendingDeleteIds = emptySet(),
+          pendingMediaDeleteSender = snap.pendingMediaDeleteSender,
+          isDeleting = true,
+          deleteProgress = snap.progress,
+          deleteProcessedCount = snap.processedCount,
+          deleteTotalCount = snap.totalCount,
+        )
+      }
+    } else if (!isRunningFinalRescan && _uiState.value.isDeleting) {
+      _uiState.update {
+        it.copy(
+          isDeleting = false,
+          deleteProgress = 0f,
+          deleteProcessedCount = 0,
+          deleteTotalCount = 0,
+          pendingMediaDeleteSender = null,
+        )
+      }
+    }
+  }
+
+  private suspend fun runSingleFinalRescan(snap: CleanupSnapshot) {
+    try {
+      delay(280L)
+      val scanResult = repository.scanRealStorage()
+      val timeLabel = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+      _uiState.update { current ->
+        current.copy(
+          breakdown = scanResult.breakdown,
+          allFiles = scanResult.files,
+          imagesQueryStatus = scanResult.imagesQueryStatus,
+          docsQueryStatus = scanResult.docsQueryStatus,
+          pendingDeleteIds = emptySet(),
+          pendingMediaDeleteSender = null,
+          isDeleting = false,
+          deleteProgress = 0f,
+          deleteProcessedCount = 0,
+          deleteTotalCount = 0,
+          lastScanTimeLabel = "Actualizado $timeLabel",
+          lastErrorMessage = snap.errorMessage ?: scanResult.warningOrError,
+          statusMessage = snap.completedMessage,
+        )
+      }
+    } catch (t: Throwable) {
+      _uiState.update { current ->
+        current.copy(
+          isDeleting = false,
+          deleteProgress = 0f,
+          deleteProcessedCount = 0,
+          deleteTotalCount = 0,
+          pendingMediaDeleteSender = null,
+          lastErrorMessage = snap.errorMessage ?: t.localizedMessage,
+          statusMessage = snap.completedMessage,
+        )
+      }
+    } finally {
+      isRunningFinalRescan = false
+      cleanupEngine.acknowledgeFinalRescanDone()
+    }
   }
 
   fun requiredStoragePermissions(): Array<String> = repository.requiredStoragePermissions()
@@ -129,11 +279,24 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
 
         val timeLabel = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
         val permStatus = repository.readPermissionStatus()
+        val activeDeletedIds = cleanupEngine.snapshot.value.deletedIds
+        val liveFiles =
+          if (activeDeletedIds.isNotEmpty()) {
+            scanResult.files.filterNot { it.id in activeDeletedIds }
+          } else {
+            scanResult.files
+          }
+        val liveBreakdown =
+          if (liveFiles.size != scanResult.files.size) {
+            repository.recalculateBreakdown(liveFiles, useCachedCapacity = true)
+          } else {
+            scanResult.breakdown
+          }
         _uiState.update { state ->
-          val validIds = scanResult.files.map { it.id }.toSet()
+          val validIds = liveFiles.map { it.id }.toSet()
           state.copy(
-            breakdown = scanResult.breakdown,
-            allFiles = scanResult.files,
+            breakdown = liveBreakdown,
+            allFiles = liveFiles,
             connectedFolders = folders,
             hasStoragePermission = permStatus.anyGranted,
             hasAllStoragePermissions = permStatus.allGranted,
@@ -258,213 +421,20 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
   fun confirmDelete() {
     val state = _uiState.value
     val idsToDelete = state.pendingDeleteIds
-    if (idsToDelete.isEmpty() || state.isDeleting) return
+    if (idsToDelete.isEmpty() || state.isDeleting || cleanupEngine.snapshot.value.isDeleting) return
 
-    val targetFiles = state.allFiles.filter { it.id in idsToDelete }
-    pendingMediaDeleteQueue = emptyList()
-    currentMediaBatchFiles = emptyList()
-    deleteTotalCount = targetFiles.size.coerceAtLeast(1)
-    deleteProcessedCount = 0
-    deleteAccumulatedCount = 0
-    deleteAccumulatedBytes = 0L
-    deleteAccumulatedFailed = 0
-    deleteErrorMessages = mutableListOf()
-
-    val (groupedMediaTargets, directTargets) =
-      targetFiles.partition { repository.isMediaStoreBatchCapableUri(it.contentUri) }
-
-    viewModelScope.launch {
-      _uiState.update {
-        it.copy(
-          pendingDeleteIds = emptySet(),
-          isDeleting = true,
-          deleteProgress = 0.02f,
-          deleteProcessedCount = 0,
-          deleteTotalCount = deleteTotalCount,
-        )
+    val targetFiles =
+      state.allFiles.filter {
+        it.id in idsToDelete && !repository.isProtectedWhatsAppItem(it.name, it.folderPath)
       }
+    _uiState.update { it.copy(pendingDeleteIds = emptySet()) }
+    if (targetFiles.isEmpty()) return
 
-      val extraMediaQueue = mutableListOf<CleanableFile>()
-      var preRFallbackSender: android.content.IntentSender? = null
-
-      // 1. Delete SAF/File/MediaStore.Files items in fast parallel batches (chunks of 30)
-      if (directTargets.isNotEmpty()) {
-        for (chunk in directTargets.chunked(30)) {
-          val outcome = repository.deleteDirectBatch(chunk)
-          deleteProcessedCount += (chunk.size - outcome.fallbackMediaItems.size).coerceAtLeast(0)
-          deleteAccumulatedCount += outcome.deletedIds.size
-          deleteAccumulatedBytes += outcome.deletedBytes
-          deleteAccumulatedFailed += outcome.failedCount
-          if (outcome.fallbackMediaItems.isNotEmpty()) {
-            extraMediaQueue.addAll(outcome.fallbackMediaItems)
-            if (preRFallbackSender == null) {
-              preRFallbackSender = outcome.firstRecoverableSender
-            }
-          }
-          outcome.errorMessage?.let { deleteErrorMessages.add(it) }
-
-          val progressNow =
-            (deleteProcessedCount.toFloat() / deleteTotalCount.toFloat()).coerceIn(0.02f, 0.94f)
-          _uiState.update { current ->
-            val remaining =
-              if (outcome.deletedIds.isNotEmpty()) {
-                current.allFiles.filterNot { it.id in outcome.deletedIds }
-              } else {
-                current.allFiles
-              }
-            current.copy(
-              allFiles = remaining,
-              breakdown =
-                if (outcome.deletedIds.isNotEmpty()) {
-                  repository.recalculateBreakdown(remaining, useCachedCapacity = true)
-                } else {
-                  current.breakdown
-                },
-              selectedFileIds = current.selectedFileIds - outcome.deletedIds,
-              deleteProgress = progressNow,
-              deleteProcessedCount = deleteProcessedCount,
-            )
-          }
-          yield()
-        }
-      }
-
-      // 2. Enqueue MediaStore URIs for grouped native Android deletion (no 1-by-1 IPC exception loops)
-      pendingMediaDeleteQueue = groupedMediaTargets + extraMediaQueue
-      if (pendingMediaDeleteQueue.isNotEmpty()) {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R && preRFallbackSender != null) {
-          currentMediaBatchFiles = listOf(pendingMediaDeleteQueue.first())
-          pendingMediaDeleteQueue = emptyList()
-          _uiState.update { it.copy(pendingMediaDeleteSender = preRFallbackSender) }
-        } else {
-          launchNextMediaBatchOrFinish()
-        }
-      } else {
-        finishDeleteAndRescan()
-      }
-    }
-  }
-
-  private suspend fun launchNextMediaBatchOrFinish() {
-    while (pendingMediaDeleteQueue.isNotEmpty()) {
-      val grouped = repository.createGroupedMediaDeleteRequest(pendingMediaDeleteQueue)
-      pendingMediaDeleteQueue = grouped.remainingFiles
-      if (grouped.intentSender != null && grouped.batchFiles.isNotEmpty()) {
-        currentMediaBatchFiles = grouped.batchFiles
-        _uiState.update { it.copy(pendingMediaDeleteSender = grouped.intentSender) }
-        return
-      } else {
-        val skipped = grouped.batchFiles.size.coerceAtLeast(1)
-        deleteProcessedCount = (deleteProcessedCount + skipped).coerceAtMost(deleteTotalCount)
-        deleteAccumulatedFailed += skipped
-        grouped.errorMessage?.let { deleteErrorMessages.add(it) }
-      }
-    }
-    finishDeleteAndRescan()
+    cleanupEngine.startCleanup(targetFiles)
   }
 
   fun onMediaDeleteConfirmed(approved: Boolean) {
-    val batch = currentMediaBatchFiles
-    currentMediaBatchFiles = emptyList()
-    val batchIds = batch.map { it.id }.toSet()
-
-    viewModelScope.launch {
-      deleteProcessedCount = (deleteProcessedCount + batch.size).coerceAtMost(deleteTotalCount)
-      if (approved) {
-        deleteAccumulatedCount += batch.size
-        deleteAccumulatedBytes += batch.sumOf { it.sizeBytes }
-      } else {
-        deleteAccumulatedFailed += batch.size
-        pendingMediaDeleteQueue = emptyList()
-      }
-
-      val progressNow =
-        (deleteProcessedCount.toFloat() / deleteTotalCount.toFloat()).coerceIn(0.05f, 0.95f)
-      _uiState.update { current ->
-        val remaining =
-          if (approved && batchIds.isNotEmpty()) {
-            current.allFiles.filterNot { it.id in batchIds }
-          } else {
-            current.allFiles
-          }
-        current.copy(
-          allFiles = remaining,
-          breakdown =
-            if (approved && batchIds.isNotEmpty()) {
-              repository.recalculateBreakdown(remaining, useCachedCapacity = true)
-            } else {
-              current.breakdown
-            },
-          selectedFileIds =
-            if (approved) current.selectedFileIds - batchIds else current.selectedFileIds,
-          pendingMediaDeleteSender = null,
-          isDeleting = true,
-          deleteProgress = progressNow,
-          deleteProcessedCount = deleteProcessedCount,
-        )
-      }
-
-      if (approved && pendingMediaDeleteQueue.isNotEmpty()) {
-        launchNextMediaBatchOrFinish()
-      } else {
-        finishDeleteAndRescan(wasCancelled = !approved && deleteAccumulatedCount == 0)
-      }
-    }
-  }
-
-  private suspend fun finishDeleteAndRescan(wasCancelled: Boolean = false) {
-    _uiState.update {
-      it.copy(
-        pendingMediaDeleteSender = null,
-        isDeleting = true,
-        deleteProgress = 0.96f,
-        deleteProcessedCount = deleteTotalCount,
-      )
-    }
-
-    if (!wasCancelled) {
-      delay(450L)
-    }
-    val scanResult = repository.scanRealStorage()
-    val timeLabel = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-
-    _uiState.update {
-      it.copy(
-        deleteProgress = 1f,
-        deleteProcessedCount = deleteTotalCount,
-      )
-    }
-    delay(220L)
-
-    val freedLabel = StorageRepository.formatBytes(deleteAccumulatedBytes)
-    val errorJoined = deleteErrorMessages.distinct().joinToString(" | ").ifBlank { null }
-    val msg =
-      when {
-        wasCancelled -> "Eliminación cancelada por el usuario."
-        deleteAccumulatedFailed == 0 ->
-          "Se liberaron $freedLabel ($deleteAccumulatedCount archivos eliminados)."
-        else ->
-          errorJoined
-            ?: "Se liberaron $freedLabel ($deleteAccumulatedCount eliminados, $deleteAccumulatedFailed no pudieron eliminarse)."
-      }
-
-    _uiState.update { current ->
-      current.copy(
-        breakdown = scanResult.breakdown,
-        allFiles = scanResult.files,
-        imagesQueryStatus = scanResult.imagesQueryStatus,
-        docsQueryStatus = scanResult.docsQueryStatus,
-        pendingDeleteIds = emptySet(),
-        pendingMediaDeleteSender = null,
-        isDeleting = false,
-        deleteProgress = 0f,
-        deleteProcessedCount = 0,
-        deleteTotalCount = 0,
-        lastScanTimeLabel = "Actualizado $timeLabel",
-        lastErrorMessage = errorJoined ?: scanResult.warningOrError,
-        statusMessage = msg,
-      )
-    }
+    cleanupEngine.onMediaBatchConfirmed(approved)
   }
 
   fun dismissStatusMessage() {
