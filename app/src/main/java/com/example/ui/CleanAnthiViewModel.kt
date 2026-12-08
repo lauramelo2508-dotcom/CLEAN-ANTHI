@@ -29,8 +29,35 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
   private val _uiState = MutableStateFlow(CleanAnthiUiState())
   val uiState: StateFlow<CleanAnthiUiState> = _uiState.asStateFlow()
 
+  private var pendingSystemDeleteIds: Set<String> = emptySet()
+  private var pendingSystemDeleteBytes: Long = 0L
+
   init {
+    _uiState.update { it.copy(hasStoragePermission = repository.hasMediaPermissions()) }
     refreshStorage(animate = false)
+  }
+
+  fun requiredStoragePermissions(): Array<String> = repository.requiredStoragePermissions()
+
+  fun hasMediaPermissions(): Boolean = repository.hasMediaPermissions()
+
+  fun onPermissionsResult(results: Map<String, Boolean>) {
+    val granted = results.values.any { it } || repository.hasMediaPermissions()
+    _uiState.update {
+      it.copy(
+        hasStoragePermission = granted,
+        permissionDenied = !granted,
+        statusMessage =
+          if (granted) {
+            null
+          } else {
+            "Permiso denegado: solo ves el espacio total del sistema. Otorga acceso a medios o conecta una carpeta (SAF) para ver y borrar archivos."
+          },
+      )
+    }
+    if (granted) {
+      refreshStorage(animate = true)
+    }
   }
 
   fun setTab(tab: AppTab) {
@@ -75,6 +102,8 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
           breakdown = breakdown,
           allFiles = files,
           connectedFolders = folders,
+          hasStoragePermission = repository.hasMediaPermissions(),
+          permissionDenied = if (repository.hasMediaPermissions()) false else state.permissionDenied,
           selectedFileIds = state.selectedFileIds.intersect(validIds),
           isScanning = false,
           scanProgress = 0f,
@@ -225,6 +254,20 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
       _uiState.update { it.copy(isDeleting = true) }
       val result = repository.deleteFiles(targetFiles, isDemoMode = state.isDemoMode)
 
+      if (result.pendingIntentSender != null) {
+        pendingSystemDeleteIds = result.pendingMediaIds
+        pendingSystemDeleteBytes =
+          targetFiles.filter { it.id in result.pendingMediaIds }.sumOf { it.sizeBytes }
+        _uiState.update { current ->
+          current.copy(
+            selectedFileIds = current.selectedFileIds - result.deletedIds,
+            pendingDeleteIds = emptySet(),
+            pendingMediaDeleteSender = result.pendingIntentSender,
+          )
+        }
+        return@launch
+      }
+
       val (newBreakdown, newFiles) =
         if (state.isDemoMode) {
           repository.scanDemoStorage(resetDataset = false)
@@ -246,6 +289,33 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
           allFiles = newFiles,
           selectedFileIds = current.selectedFileIds - result.deletedIds,
           pendingDeleteIds = emptySet(),
+          isDeleting = false,
+          statusMessage = msg,
+        )
+      }
+    }
+  }
+
+  fun onMediaDeleteConfirmed(approved: Boolean) {
+    val ids = pendingSystemDeleteIds
+    val bytes = pendingSystemDeleteBytes
+    pendingSystemDeleteIds = emptySet()
+    pendingSystemDeleteBytes = 0L
+
+    viewModelScope.launch {
+      val (newBreakdown, newFiles) = repository.scanRealStorage()
+      val msg =
+        if (approved) {
+          "Se liberaron ${StorageRepository.formatBytes(bytes)} (${ids.size} archivos eliminados)."
+        } else {
+          "Eliminación cancelada por el usuario."
+        }
+      _uiState.update { current ->
+        current.copy(
+          breakdown = newBreakdown,
+          allFiles = newFiles,
+          selectedFileIds = if (approved) current.selectedFileIds - ids else current.selectedFileIds,
+          pendingMediaDeleteSender = null,
           isDeleting = false,
           statusMessage = msg,
         )

@@ -1,5 +1,6 @@
 package com.example
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AndroidColor
@@ -11,6 +12,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
@@ -77,6 +79,31 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
       onResult = { uri -> viewModel.onFolderTreeGranted(uri) },
     )
 
+  val permissionsLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.RequestMultiplePermissions(),
+      onResult = { results -> viewModel.onPermissionsResult(results) },
+    )
+
+  val mediaDeleteLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.StartIntentSenderForResult(),
+      onResult = { activityResult ->
+        viewModel.onMediaDeleteConfirmed(activityResult.resultCode == Activity.RESULT_OK)
+      },
+    )
+
+  LaunchedEffect(Unit) {
+    if (!viewModel.hasMediaPermissions()) {
+      permissionsLauncher.launch(viewModel.requiredStoragePermissions())
+    }
+  }
+
+  LaunchedEffect(uiState.pendingMediaDeleteSender) {
+    val sender = uiState.pendingMediaDeleteSender ?: return@LaunchedEffect
+    mediaDeleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
+  }
+
   LaunchedEffect(uiState.statusMessage) {
     val msg = uiState.statusMessage
     if (!msg.isNullOrBlank()) {
@@ -142,7 +169,16 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
             AppTab.HOME ->
               HomeScreen(
                 uiState = uiState,
-                onScanClick = { viewModel.refreshStorage(animate = true) },
+                onScanClick = {
+                  if (!uiState.isDemoMode && !viewModel.hasMediaPermissions()) {
+                    permissionsLauncher.launch(viewModel.requiredStoragePermissions())
+                  } else {
+                    viewModel.refreshStorage(animate = true)
+                  }
+                },
+                onRequestPermissionsClick = {
+                  permissionsLauncher.launch(viewModel.requiredStoragePermissions())
+                },
                 onConnectFolderClick = { folderPickerLauncher.launch(null) },
                 onDisconnectFolder = viewModel::disconnectFolder,
                 onToggleDemoMode = viewModel::setDemoMode,

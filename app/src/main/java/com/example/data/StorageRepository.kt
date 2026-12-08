@@ -1,9 +1,14 @@
 package com.example.data
 
+import android.Manifest
+import android.app.RecoverableSecurityException
 import android.app.usage.StorageStatsManager
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
+import android.content.pm.PackageManager
 import android.database.Cursor
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
@@ -13,7 +18,9 @@ import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.util.Size
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.example.model.CleanableFile
@@ -39,6 +46,34 @@ class StorageRepository(private val context: Context) {
     val freeBytes: Long,
     val usedBytes: Long,
   )
+
+  fun requiredStoragePermissions(): Array<String> {
+    return when {
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+        arrayOf(
+          Manifest.permission.READ_MEDIA_IMAGES,
+          Manifest.permission.READ_MEDIA_VIDEO,
+        )
+      Build.VERSION.SDK_INT <= Build.VERSION_CODES.P ->
+        arrayOf(
+          Manifest.permission.READ_EXTERNAL_STORAGE,
+          Manifest.permission.WRITE_EXTERNAL_STORAGE,
+        )
+      else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+  }
+
+  fun hasMediaPermissions(): Boolean {
+    val perms =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+      } else {
+        listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+      }
+    return perms.any {
+      ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+    }
+  }
 
   fun readRealDeviceCapacity(): DeviceCapacity {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -117,7 +152,36 @@ class StorageRepository(private val context: Context) {
       val capacity = readRealDeviceCapacity()
       val scannedFiles = mutableListOf<CleanableFile>()
 
-      // 1. Scan all SAF folders explicitly authorized by the user (zero Play-restricted permissions)
+      // 1. Scan MediaStore real device media (Videos, Images/Screenshots, Downloads/Documents)
+      if (hasMediaPermissions()) {
+        scanMediaStoreCollection(
+          uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+          forcedCategory = FileCategory.VIDEO,
+          defaultFolder = "Movies",
+          sink = scannedFiles,
+        )
+        scanMediaStoreCollection(
+          uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+          forcedCategory = FileCategory.IMAGE,
+          defaultFolder = "Pictures",
+          sink = scannedFiles,
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          scanMediaStoreCollection(
+            uri = MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            forcedCategory = FileCategory.DOCUMENT_ARCHIVE,
+            defaultFolder = "Download",
+            sink = scannedFiles,
+          )
+        }
+        scanMediaStoreFilesDocs(scannedFiles)
+      }
+
+      // 2. Scan public Download & Documents directories when directly readable
+      scanPublicDirectory(Environment.DIRECTORY_DOWNLOADS, "Download", scannedFiles)
+      scanPublicDirectory(Environment.DIRECTORY_DOCUMENTS, "Documents", scannedFiles)
+
+      // 3. Scan all SAF folders explicitly authorized by the user
       val persistedTrees = context.contentResolver.persistedUriPermissions.filter { it.isReadPermission }
       for (permission in persistedTrees) {
         val rootDocId = DocumentsContract.getTreeDocumentId(permission.uri)
@@ -132,10 +196,12 @@ class StorageRepository(private val context: Context) {
         )
       }
 
-      // 2. Also scan app-accessible external media/files directories if any exist
+      // 4. Also scan app-accessible external media/files directories if any exist
       scanAppAccessibleDirectories(scannedFiles)
 
-      val annotatedFiles = annotateDuplicates(scannedFiles)
+      val deduplicated =
+        scannedFiles.distinctBy { "${it.name.lowercase(Locale.ROOT)}::${it.sizeBytes}::${it.folderPath.lowercase(Locale.ROOT)}" }
+      val annotatedFiles = annotateDuplicates(deduplicated)
       val breakdown = buildBreakdown(capacity = capacity, files = annotatedFiles, isDemo = false)
       breakdown to annotatedFiles.sortedByDescending { it.sizeBytes }
     }
@@ -166,6 +232,8 @@ class StorageRepository(private val context: Context) {
     val deletedIds: Set<String>,
     val deletedBytes: Long,
     val failedCount: Int,
+    val pendingIntentSender: IntentSender? = null,
+    val pendingMediaIds: Set<String> = emptySet(),
   )
 
   suspend fun deleteFiles(
@@ -184,36 +252,90 @@ class StorageRepository(private val context: Context) {
       val deletedIds = mutableSetOf<String>()
       var deletedBytes = 0L
       var failedCount = 0
+      val mediaUrisNeedingSystemConsent = mutableListOf<Pair<String, Uri>>()
+      var firstRecoverableSender: IntentSender? = null
 
       for (item in filesToDelete) {
-        val deleted =
-          if (item.contentUri != null) {
-            try {
-              val uri = Uri.parse(item.contentUri)
-              if (DocumentsContract.isDocumentUri(context, uri)) {
+        if (item.contentUri != null) {
+          val uri = Uri.parse(item.contentUri)
+          if (DocumentsContract.isDocumentUri(context, uri)) {
+            val ok =
+              try {
                 DocumentsContract.deleteDocument(context.contentResolver, uri)
-              } else {
-                context.contentResolver.delete(uri, null, null) > 0
+              } catch (_: Throwable) {
+                false
               }
-            } catch (_: Throwable) {
-              false
+            if (ok) {
+              deletedIds.add(item.id)
+              deletedBytes += item.sizeBytes
+            } else {
+              failedCount++
             }
           } else {
+            try {
+              val rows = context.contentResolver.delete(uri, null, null)
+              if (rows > 0) {
+                deletedIds.add(item.id)
+                deletedBytes += item.sizeBytes
+              } else {
+                mediaUrisNeedingSystemConsent.add(item.id to uri)
+              }
+            } catch (sec: SecurityException) {
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && sec is RecoverableSecurityException) {
+                if (firstRecoverableSender == null) {
+                  firstRecoverableSender = sec.userAction.actionIntent.intentSender
+                }
+                mediaUrisNeedingSystemConsent.add(item.id to uri)
+              } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                mediaUrisNeedingSystemConsent.add(item.id to uri)
+              } else {
+                failedCount++
+              }
+            } catch (_: Throwable) {
+              failedCount++
+            }
+          }
+        } else {
+          val ok =
             try {
               File(item.id).delete()
             } catch (_: Throwable) {
               false
             }
+          if (ok) {
+            deletedIds.add(item.id)
+            deletedBytes += item.sizeBytes
+          } else {
+            failedCount++
           }
-
-        if (deleted) {
-          deletedIds.add(item.id)
-          deletedBytes += item.sizeBytes
-        } else {
-          failedCount++
         }
       }
-      DeleteResult(deletedIds = deletedIds, deletedBytes = deletedBytes, failedCount = failedCount)
+
+      var pendingSender: IntentSender? = firstRecoverableSender
+      var pendingIds: Set<String> = emptySet()
+      if (mediaUrisNeedingSystemConsent.isNotEmpty()) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          try {
+            val uris = mediaUrisNeedingSystemConsent.map { it.second }
+            pendingSender = MediaStore.createDeleteRequest(context.contentResolver, uris).intentSender
+            pendingIds = mediaUrisNeedingSystemConsent.map { it.first }.toSet()
+          } catch (_: Throwable) {
+            failedCount += mediaUrisNeedingSystemConsent.size
+          }
+        } else if (pendingSender != null) {
+          pendingIds = setOf(mediaUrisNeedingSystemConsent.first().first)
+        } else {
+          failedCount += mediaUrisNeedingSystemConsent.size
+        }
+      }
+
+      DeleteResult(
+        deletedIds = deletedIds,
+        deletedBytes = deletedBytes,
+        failedCount = failedCount,
+        pendingIntentSender = pendingSender,
+        pendingMediaIds = pendingIds,
+      )
     }
 
   private fun traverseDocumentTree(
@@ -316,6 +438,195 @@ class StorageRepository(private val context: Context) {
           )
         )
       }
+    }
+  }
+
+  private fun scanMediaStoreCollection(
+    uri: Uri,
+    forcedCategory: FileCategory?,
+    defaultFolder: String,
+    sink: MutableList<CleanableFile>,
+  ) {
+    if (sink.size >= 2000) return
+    val relativeCol =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.MediaColumns.RELATIVE_PATH
+      else MediaStore.MediaColumns.DATA
+
+    val projection =
+      arrayOf(
+        MediaStore.MediaColumns._ID,
+        MediaStore.MediaColumns.DISPLAY_NAME,
+        MediaStore.MediaColumns.MIME_TYPE,
+        MediaStore.MediaColumns.SIZE,
+        MediaStore.MediaColumns.DATE_MODIFIED,
+        relativeCol,
+      )
+
+    var cursor: Cursor? = null
+    try {
+      cursor =
+        context.contentResolver.query(
+          uri,
+          projection,
+          "${MediaStore.MediaColumns.SIZE} > 0",
+          null,
+          "${MediaStore.MediaColumns.SIZE} DESC",
+        )
+      if (cursor == null) return
+      val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+      val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+      val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
+      val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+      val dateCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+      val relCol = cursor.getColumnIndex(relativeCol)
+
+      while (cursor.moveToNext() && sink.size < 2000) {
+        val mediaId = cursor.getLong(idCol)
+        val name = cursor.getString(nameCol) ?: continue
+        val mime = cursor.getString(mimeCol) ?: guessMimeFromName(name)
+        val size = cursor.getLong(sizeCol)
+        if (size <= 0L) continue
+        val dateSec = cursor.getLong(dateCol)
+        val modifiedMs = if (dateSec > 0L) dateSec * 1000L else System.currentTimeMillis()
+        val rawFolder = if (relCol >= 0) cursor.getString(relCol) else null
+        val folderPath =
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            rawFolder?.trimEnd('/')?.ifBlank { defaultFolder } ?: defaultFolder
+          } else {
+            rawFolder?.let { File(it).parentFile?.name } ?: defaultFolder
+          }
+        val itemUri = ContentUris.withAppendedId(uri, mediaId)
+        val category = forcedCategory ?: classifyFile(name, mime, folderPath)
+        sink.add(
+          CleanableFile(
+            id = itemUri.toString(),
+            name = name,
+            folderPath = folderPath,
+            sizeBytes = size,
+            lastModifiedEpochMs = modifiedMs,
+            category = category,
+            mimeType = mime,
+            contentUri = itemUri.toString(),
+            isScreenshot = isScreenshotFile(name, folderPath),
+            isDemo = false,
+          )
+        )
+      }
+    } catch (_: Throwable) {
+      // Ignore if collection is restricted on this Android API level
+    } finally {
+      cursor?.close()
+    }
+  }
+
+  private fun scanMediaStoreFilesDocs(sink: MutableList<CleanableFile>) {
+    if (sink.size >= 2000) return
+    val filesUri = MediaStore.Files.getContentUri("external")
+    val relativeCol =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.MediaColumns.RELATIVE_PATH
+      else MediaStore.MediaColumns.DATA
+
+    val projection =
+      arrayOf(
+        MediaStore.MediaColumns._ID,
+        MediaStore.MediaColumns.DISPLAY_NAME,
+        MediaStore.MediaColumns.MIME_TYPE,
+        MediaStore.MediaColumns.SIZE,
+        MediaStore.MediaColumns.DATE_MODIFIED,
+        relativeCol,
+      )
+
+    val selection =
+      "${MediaStore.MediaColumns.SIZE} > 0 AND (${MediaStore.Files.FileColumns.MEDIA_TYPE} = ${MediaStore.Files.FileColumns.MEDIA_TYPE_NONE} OR ${MediaStore.Files.FileColumns.MEDIA_TYPE} = ${MediaStore.Files.FileColumns.MEDIA_TYPE_DOCUMENT})"
+
+    var cursor: Cursor? = null
+    try {
+      cursor =
+        context.contentResolver.query(
+          filesUri,
+          projection,
+          selection,
+          null,
+          "${MediaStore.MediaColumns.SIZE} DESC",
+        )
+      if (cursor == null) return
+      val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+      val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+      val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
+      val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+      val dateCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+      val relCol = cursor.getColumnIndex(relativeCol)
+
+      while (cursor.moveToNext() && sink.size < 2000) {
+        val mediaId = cursor.getLong(idCol)
+        val name = cursor.getString(nameCol) ?: continue
+        val mime = cursor.getString(mimeCol) ?: guessMimeFromName(name)
+        val size = cursor.getLong(sizeCol)
+        if (size <= 0L) continue
+        val dateSec = cursor.getLong(dateCol)
+        val modifiedMs = if (dateSec > 0L) dateSec * 1000L else System.currentTimeMillis()
+        val rawFolder = if (relCol >= 0) cursor.getString(relCol) else null
+        val folderPath =
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            rawFolder?.trimEnd('/')?.ifBlank { "Documents" } ?: "Documents"
+          } else {
+            rawFolder?.let { File(it).parentFile?.name } ?: "Documents"
+          }
+        val itemUri = ContentUris.withAppendedId(filesUri, mediaId)
+        sink.add(
+          CleanableFile(
+            id = itemUri.toString(),
+            name = name,
+            folderPath = folderPath,
+            sizeBytes = size,
+            lastModifiedEpochMs = modifiedMs,
+            category = classifyFile(name, mime, folderPath),
+            mimeType = mime,
+            contentUri = itemUri.toString(),
+            isScreenshot = isScreenshotFile(name, folderPath),
+            isDemo = false,
+          )
+        )
+      }
+    } catch (_: Throwable) {
+      // Ignore gracefully
+    } finally {
+      cursor?.close()
+    }
+  }
+
+  private fun scanPublicDirectory(
+    publicDirType: String,
+    label: String,
+    sink: MutableList<CleanableFile>,
+  ) {
+    if (sink.size >= 2000) return
+    try {
+      @Suppress("DEPRECATION")
+      val dir = Environment.getExternalStoragePublicDirectory(publicDirType)
+      if (dir == null || !dir.exists() || !dir.isDirectory || !dir.canRead()) return
+      dir.walkTopDown().maxDepth(3).filter { it.isFile && it.length() > 0L }.take(300).forEach { file ->
+        val rel =
+          file.parentFile?.relativeToOrNull(dir)?.path?.takeIf { it.isNotBlank() }?.let { "$label/$it" }
+            ?: label
+        val mime = guessMimeFromName(file.name)
+        sink.add(
+          CleanableFile(
+            id = file.absolutePath,
+            name = file.name,
+            folderPath = rel,
+            sizeBytes = file.length(),
+            lastModifiedEpochMs = file.lastModified(),
+            category = classifyFile(file.name, mime, rel),
+            mimeType = mime,
+            contentUri = null,
+            isScreenshot = isScreenshotFile(file.name, rel),
+            isDemo = false,
+          )
+        )
+      }
+    } catch (_: Throwable) {
+      // Public directory read may be restricted on scoped storage
     }
   }
 

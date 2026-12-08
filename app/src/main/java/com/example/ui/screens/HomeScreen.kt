@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -71,6 +72,7 @@ import com.example.ui.theme.AnthiCyanDim
 import com.example.ui.theme.AnthiEmerald
 import com.example.ui.theme.AnthiEmeraldDim
 import com.example.ui.theme.AnthiRed
+import com.example.ui.theme.AnthiRedDim
 import com.example.ui.theme.AnthiSurface
 import com.example.ui.theme.AnthiSurfaceElevated
 import com.example.ui.theme.AnthiTextMuted
@@ -84,6 +86,7 @@ import kotlin.math.roundToInt
 fun HomeScreen(
   uiState: CleanAnthiUiState,
   onScanClick: () -> Unit,
+  onRequestPermissionsClick: () -> Unit,
   onConnectFolderClick: () -> Unit,
   onDisconnectFolder: (String) -> Unit,
   onToggleDemoMode: (Boolean) -> Unit,
@@ -131,6 +134,50 @@ fun HomeScreen(
             else stringResource(R.string.action_scan_real),
           style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
         )
+      }
+    }
+
+    if (uiState.permissionDenied && !uiState.hasStoragePermission && !uiState.isDemoMode) {
+      item {
+        Surface(
+          color = AnthiRedDim.copy(alpha = 0.35f),
+          shape = RoundedCornerShape(16.dp),
+          border = BorderStroke(1.dp, AnthiRed.copy(alpha = 0.6f)),
+          modifier = Modifier.fillMaxWidth().testTag("permission_denied_banner"),
+        ) {
+          Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Icon(
+                imageVector = Icons.Filled.WarningAmber,
+                contentDescription = null,
+                tint = AnthiRed,
+                modifier = Modifier.size(20.dp),
+              )
+              Spacer(modifier = Modifier.width(8.dp))
+              Text(
+                text = "Permiso de medios/archivos denegado",
+                style = MaterialTheme.typography.titleMedium,
+                color = AnthiTextPrimary,
+              )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+              text =
+                "Sin permiso de almacenamiento Android bloquea la lectura de Videos, Imágenes y Descargas. Puedes conceder el permiso o conectar una carpeta manualmente.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = AnthiTextSecondary,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+              onClick = onRequestPermissionsClick,
+              border = BorderStroke(1.dp, AnthiRed.copy(alpha = 0.7f)),
+              shape = RoundedCornerShape(10.dp),
+              modifier = Modifier.testTag("retry_permissions_button"),
+            ) {
+              Text(text = "Conceder permisos ahora", color = Color(0xFFFECACA))
+            }
+          }
+        }
       }
     }
 
