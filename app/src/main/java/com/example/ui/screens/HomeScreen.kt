@@ -354,7 +354,8 @@ private fun CategoryBreakdownCard(breakdown: StorageBreakdown) {
   val vidRatio = (breakdown.videosBytes / totalUsed).coerceIn(0f, 1f)
   val imgRatio = (breakdown.imagesBytes / totalUsed).coerceIn(0f, 1f)
   val docRatio = (breakdown.documentsBytes / totalUsed).coerceIn(0f, 1f)
-  val otherRatio = (1f - vidRatio - imgRatio - docRatio).coerceAtLeast(0.02f)
+  val otherScannedRatio = (breakdown.otherBytes / totalUsed).coerceIn(0f, 1f)
+  val systemRatio = (1f - vidRatio - imgRatio - docRatio - otherScannedRatio).coerceAtLeast(0.02f)
 
   Surface(
     color = AnthiSurface,
@@ -400,7 +401,10 @@ private fun CategoryBreakdownCard(breakdown: StorageBreakdown) {
         if (docRatio > 0.005f) {
           Box(modifier = Modifier.weight(docRatio).height(10.dp).background(AnthiAmber))
         }
-        Box(modifier = Modifier.weight(otherRatio).height(10.dp).background(AnthiViolet.copy(alpha = 0.75f)))
+        if (otherScannedRatio > 0.005f) {
+          Box(modifier = Modifier.weight(otherScannedRatio).height(10.dp).background(AnthiViolet))
+        }
+        Box(modifier = Modifier.weight(systemRatio).height(10.dp).background(AnthiTextMuted.copy(alpha = 0.45f)))
       }
 
       Spacer(modifier = Modifier.height(14.dp))
@@ -421,16 +425,23 @@ private fun CategoryBreakdownCard(breakdown: StorageBreakdown) {
       Spacer(modifier = Modifier.height(10.dp))
       CategoryRow(
         icon = Icons.Filled.Description,
-        label = "Descargas / Documentos",
+        label = "Descargas / Docs / APKs (${breakdown.documentsCount})",
         bytes = breakdown.documentsBytes,
         color = AnthiAmber,
       )
       Spacer(modifier = Modifier.height(10.dp))
       CategoryRow(
-        icon = Icons.Filled.Storage,
-        label = "Otros archivos, sistema y apps",
+        icon = Icons.Filled.FolderOpen,
+        label = "Otros archivos escaneados (${breakdown.otherCount})",
         bytes = breakdown.otherBytes,
         color = AnthiViolet,
+      )
+      Spacer(modifier = Modifier.height(10.dp))
+      CategoryRow(
+        icon = Icons.Filled.Storage,
+        label = "Apps, sistema y área privada",
+        bytes = breakdown.systemAndAppsBytes,
+        color = AnthiTextMuted,
       )
     }
   }
@@ -545,6 +556,14 @@ private fun PermissionAndScanStatusCard(
         fontSize = 11.sp,
         color = AnthiEmerald,
         modifier = Modifier.testTag("images_query_status_text"),
+      )
+      Spacer(modifier = Modifier.height(4.dp))
+      Text(
+        text = uiState.docsQueryStatus,
+        fontFamily = JetBrainsMono,
+        fontSize = 11.sp,
+        color = AnthiAmber,
+        modifier = Modifier.testTag("docs_query_status_text"),
       )
 
       if (!uiState.lastErrorMessage.isNullOrBlank()) {

@@ -132,6 +132,7 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
             hasAllStoragePermissions = permStatus.allGranted,
             permissionStatusLabel = permStatus.summaryLabel,
             imagesQueryStatus = scanResult.imagesQueryStatus,
+            docsQueryStatus = scanResult.docsQueryStatus,
             permissionDenied = if (permStatus.anyGranted) false else state.permissionDenied,
             permissionPermanentlyBlocked =
               if (permStatus.anyGranted) false else state.permissionPermanentlyBlocked,
@@ -287,6 +288,7 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
           breakdown = scanResult.breakdown,
           allFiles = scanResult.files,
           imagesQueryStatus = scanResult.imagesQueryStatus,
+          docsQueryStatus = scanResult.docsQueryStatus,
           selectedFileIds = current.selectedFileIds - result.deletedIds,
           pendingDeleteIds = emptySet(),
           isDeleting = false,
@@ -316,6 +318,7 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
           breakdown = scanResult.breakdown,
           allFiles = scanResult.files,
           imagesQueryStatus = scanResult.imagesQueryStatus,
+          docsQueryStatus = scanResult.docsQueryStatus,
           selectedFileIds = if (approved) current.selectedFileIds - ids else current.selectedFileIds,
           pendingMediaDeleteSender = null,
           isDeleting = false,

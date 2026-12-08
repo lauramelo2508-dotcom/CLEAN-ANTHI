@@ -244,6 +244,7 @@ class StorageRepository(private val context: Context) {
     val breakdown: StorageBreakdown,
     val files: List<CleanableFile>,
     val imagesQueryStatus: String,
+    val docsQueryStatus: String,
     val warningOrError: String? = null,
   )
 
@@ -275,45 +276,53 @@ class StorageRepository(private val context: Context) {
         )
       scanMediaStoreCollection(
         uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-        forcedCategory = FileCategory.OTHER,
+        forcedCategory = null,
         defaultFolder = "Music",
         sourceLabel = "Audio",
         maxItems = 2000,
         sink = scannedFiles,
         errors = scanErrors,
       )
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        scanMediaStoreCollection(
-          uri = MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-          forcedCategory = FileCategory.DOCUMENT_ARCHIVE,
-          defaultFolder = "Download",
-          sourceLabel = "Descargas",
-          maxItems = 2000,
-          sink = scannedFiles,
-          errors = scanErrors,
-        )
-      }
-      scanMediaStoreFilesDocs(scannedFiles, scanErrors)
+      val downloadsStats =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          scanMediaStoreCollection(
+            uri = MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            forcedCategory = null,
+            defaultFolder = "Download",
+            sourceLabel = "Descargas",
+            maxItems = 2500,
+            sink = scannedFiles,
+            errors = scanErrors,
+          )
+        } else {
+          CollectionQueryStats()
+        }
+      val docsFilesStats = scanMediaStoreFilesDocs(scannedFiles, scanErrors)
 
-      // 2. Scan public Download, Pictures & Documents directories when directly readable
+      // 2. Scan public Download, Pictures, DCIM & Documents directories when directly readable
       scanPublicDirectory(Environment.DIRECTORY_DOWNLOADS, "Download", scannedFiles)
       scanPublicDirectory(Environment.DIRECTORY_DOCUMENTS, "Documents", scannedFiles)
       scanPublicDirectory(Environment.DIRECTORY_PICTURES, "Pictures", scannedFiles)
       scanPublicDirectory(Environment.DIRECTORY_DCIM, "DCIM", scannedFiles)
 
-      // 3. Scan all SAF folders explicitly authorized by the user
+      // 3. Scan all SAF folders explicitly authorized by the user with an independent counter per tree
       val persistedTrees = context.contentResolver.persistedUriPermissions.filter { it.isReadPermission }
+      var safAddedCount = 0
       for (permission in persistedTrees) {
         val rootDocId = DocumentsContract.getTreeDocumentId(permission.uri)
         val rootName = extractFolderDisplayName(permission.uri)
+        val treeCounter = IntArray(1)
         traverseDocumentTree(
           contentResolver = context.contentResolver,
           treeUri = permission.uri,
           parentDocId = rootDocId,
           relativeFolder = rootName,
           depth = 0,
+          treeAddedCounter = treeCounter,
+          maxTreeItems = 3000,
           sink = scannedFiles,
         )
+        safAddedCount += treeCounter[0]
       }
 
       // 4. Also scan app-accessible external media/files directories if any exist
@@ -321,7 +330,13 @@ class StorageRepository(private val context: Context) {
 
       val deduplicated =
         scannedFiles.distinctBy { "${it.name.lowercase(Locale.ROOT)}::${it.sizeBytes}::${it.folderPath.lowercase(Locale.ROOT)}" }
-      val annotatedFiles = annotateDuplicates(deduplicated)
+      // 5. Reclassify by extension, MIME, and folder path before building category totals
+      val reclassified =
+        deduplicated.map { file ->
+          val resolved = classifyFile(file.name, file.mimeType, file.folderPath, existingCategory = file.category)
+          if (resolved != file.category) file.copy(category = resolved) else file
+        }
+      val annotatedFiles = annotateDuplicates(reclassified)
       val breakdown = buildBreakdown(capacity = capacity, files = annotatedFiles)
       val permStatus = readPermissionStatus()
 
@@ -339,6 +354,9 @@ class StorageRepository(private val context: Context) {
             "MediaStore.Images devolvió ${imagesStats.rawRows} fila(s) • Total imágenes/capturas: ${breakdown.imagesCount} (${formatBytes(breakdown.imagesBytes)})."
         }
 
+      val docsQueryStatus =
+        "Downloads: ${downloadsStats.addedCount} • MediaStore.Files: ${docsFilesStats.addedCount} • Carpetas autorizadas: $safAddedCount • Total Docs/APKs: ${breakdown.documentsCount} (${formatBytes(breakdown.documentsBytes)})."
+
       val diagnostic =
         when {
           !permStatus.anyGranted && annotatedFiles.isEmpty() ->
@@ -354,6 +372,7 @@ class StorageRepository(private val context: Context) {
         breakdown = breakdown,
         files = annotatedFiles.sortedByDescending { it.sizeBytes },
         imagesQueryStatus = imagesQueryStatus,
+        docsQueryStatus = docsQueryStatus,
         warningOrError = diagnostic,
       )
     }
@@ -471,9 +490,11 @@ class StorageRepository(private val context: Context) {
     parentDocId: String,
     relativeFolder: String,
     depth: Int,
+    treeAddedCounter: IntArray,
+    maxTreeItems: Int,
     sink: MutableList<CleanableFile>,
   ) {
-    if (depth > 5 || sink.size >= 1500) return
+    if (depth > 6 || treeAddedCounter[0] >= maxTreeItems) return
     val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
     val projection =
       arrayOf(
@@ -494,14 +515,20 @@ class StorageRepository(private val context: Context) {
       val sizeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_SIZE)
       val modCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
 
-      while (cursor.moveToNext() && sink.size < 1500) {
+      while (cursor.moveToNext() && treeAddedCounter[0] < maxTreeItems) {
         val docId = cursor.getString(idCol) ?: continue
         val name = cursor.getString(nameCol) ?: "Archivo"
-        val mime = cursor.getString(mimeCol) ?: "application/octet-stream"
-        val size = if (!cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
+        val rawMime = cursor.getString(mimeCol)
+        val mime =
+          if (rawMime.isNullOrBlank() || rawMime == "application/octet-stream") {
+            guessMimeFromName(name)
+          } else {
+            rawMime
+          }
+        var size = if (!cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
         val lastMod = if (!cursor.isNull(modCol)) cursor.getLong(modCol) else System.currentTimeMillis()
 
-        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+        if (rawMime == DocumentsContract.Document.MIME_TYPE_DIR) {
           if (!name.startsWith(".")) {
             traverseDocumentTree(
               contentResolver = contentResolver,
@@ -509,26 +536,34 @@ class StorageRepository(private val context: Context) {
               parentDocId = docId,
               relativeFolder = "$relativeFolder/$name",
               depth = depth + 1,
+              treeAddedCounter = treeAddedCounter,
+              maxTreeItems = maxTreeItems,
               sink = sink,
             )
           }
-        } else if (size > 0L) {
+        } else {
           val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-          val category = classifyFile(name, mime, relativeFolder)
-          val screenshot = isScreenshotFile(name, relativeFolder)
-          sink.add(
-            CleanableFile(
-              id = docUri.toString(),
-              name = name,
-              folderPath = relativeFolder,
-              sizeBytes = size,
-              lastModifiedEpochMs = lastMod,
-              category = category,
-              mimeType = mime,
-              contentUri = docUri.toString(),
-              isScreenshot = screenshot,
+          if (size <= 0L) {
+            size = queryUriLength(docUri)
+          }
+          if (size > 0L) {
+            val category = classifyFile(name, mime, relativeFolder)
+            val screenshot = isScreenshotFile(name, relativeFolder)
+            sink.add(
+              CleanableFile(
+                id = docUri.toString(),
+                name = name,
+                folderPath = relativeFolder,
+                sizeBytes = size,
+                lastModifiedEpochMs = lastMod,
+                category = category,
+                mimeType = mime,
+                contentUri = docUri.toString(),
+                isScreenshot = screenshot,
+              )
             )
-          )
+            treeAddedCounter[0]++
+          }
         }
       }
     } catch (_: Throwable) {
@@ -674,7 +709,7 @@ class StorageRepository(private val context: Context) {
   private fun scanMediaStoreFilesDocs(
     sink: MutableList<CleanableFile>,
     errors: MutableList<String>,
-  ) {
+  ): CollectionQueryStats {
     val filesUri = MediaStore.Files.getContentUri("external")
     val relativeCol =
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.MediaColumns.RELATIVE_PATH
@@ -691,20 +726,31 @@ class StorageRepository(private val context: Context) {
       )
 
     val selection =
-      "${MediaStore.Files.FileColumns.MEDIA_TYPE} = ${MediaStore.Files.FileColumns.MEDIA_TYPE_NONE} OR ${MediaStore.Files.FileColumns.MEDIA_TYPE} = ${MediaStore.Files.FileColumns.MEDIA_TYPE_DOCUMENT}"
+      "${MediaStore.Files.FileColumns.MEDIA_TYPE} NOT IN (${MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE}, ${MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO})"
 
     var cursor: Cursor? = null
+    var rawRows = 0
     var addedCount = 0
-    try {
+    return try {
       cursor =
-        context.contentResolver.query(
-          filesUri,
-          projection,
-          selection,
-          null,
-          "${MediaStore.MediaColumns.SIZE} DESC",
-        )
-      if (cursor == null) return
+        try {
+          context.contentResolver.query(
+            filesUri,
+            projection,
+            selection,
+            null,
+            "${MediaStore.MediaColumns.SIZE} DESC",
+          )
+        } catch (_: Throwable) {
+          context.contentResolver.query(
+            filesUri,
+            projection,
+            null,
+            null,
+            "${MediaStore.MediaColumns.SIZE} DESC",
+          )
+        }
+      if (cursor == null) return CollectionQueryStats(cursorNull = true)
       val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
       val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
       val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
@@ -712,11 +758,17 @@ class StorageRepository(private val context: Context) {
       val dateCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
       val relCol = cursor.getColumnIndex(relativeCol)
 
-      while (cursor.moveToNext() && addedCount < 2500) {
+      while (cursor.moveToNext() && addedCount < 3000) {
+        rawRows++
         val mediaId = cursor.getLong(idCol)
-        val name = cursor.getString(nameCol) ?: continue
-        val mime = cursor.getString(mimeCol) ?: guessMimeFromName(name)
+        val rawName = cursor.getString(nameCol)
         val itemUri = ContentUris.withAppendedId(filesUri, mediaId)
+        val rawFolder = if (relCol >= 0) cursor.getString(relCol) else null
+        val name =
+          rawName?.takeIf { it.isNotBlank() }
+            ?: rawFolder?.let { File(it).name }?.takeIf { it.isNotBlank() }
+            ?: "archivo_$mediaId"
+        val mime = cursor.getString(mimeCol) ?: guessMimeFromName(name)
         var size = if (!cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
         if (size <= 0L) {
           size = queryUriLength(itemUri)
@@ -724,7 +776,6 @@ class StorageRepository(private val context: Context) {
         if (size <= 0L) continue
         val dateSec = cursor.getLong(dateCol)
         val modifiedMs = if (dateSec > 0L) dateSec * 1000L else System.currentTimeMillis()
-        val rawFolder = if (relCol >= 0) cursor.getString(relCol) else null
         val folderPath =
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             rawFolder?.trimEnd('/')?.ifBlank { "Documents" } ?: "Documents"
@@ -746,8 +797,11 @@ class StorageRepository(private val context: Context) {
         )
         addedCount++
       }
+      CollectionQueryStats(rawRows = rawRows, addedCount = addedCount)
     } catch (t: Throwable) {
-      errors.add("Documentos: ${t.javaClass.simpleName}: ${t.localizedMessage ?: "error de lectura"}")
+      val errMsg = "${t.javaClass.simpleName}: ${t.localizedMessage ?: "error de lectura"}"
+      errors.add("Documentos: $errMsg")
+      CollectionQueryStats(rawRows = rawRows, addedCount = addedCount, error = errMsg)
     } finally {
       cursor?.close()
     }
@@ -797,6 +851,8 @@ class StorageRepository(private val context: Context) {
     var totalScannedBytes = 0L
     var videosCount = 0
     var imagesCount = 0
+    var documentsCount = 0
+    var otherCount = 0
 
     for (file in files) {
       totalScannedBytes += file.sizeBytes
@@ -809,13 +865,19 @@ class StorageRepository(private val context: Context) {
           images += file.sizeBytes
           imagesCount++
         }
-        FileCategory.DOCUMENT_ARCHIVE -> docs += file.sizeBytes
-        FileCategory.OTHER -> scannedOther += file.sizeBytes
+        FileCategory.DOCUMENT_ARCHIVE -> {
+          docs += file.sizeBytes
+          documentsCount++
+        }
+        FileCategory.OTHER -> {
+          scannedOther += file.sizeBytes
+          otherCount++
+        }
       }
     }
 
-    val accounted = videos + images + docs
-    val remainderOther = (capacity.usedBytes - accounted).coerceAtLeast(scannedOther)
+    val accountedScanned = videos + images + docs + scannedOther
+    val systemAndApps = (capacity.usedBytes - accountedScanned).coerceAtLeast(0L)
 
     return StorageBreakdown(
       totalBytes = capacity.totalBytes,
@@ -824,11 +886,14 @@ class StorageRepository(private val context: Context) {
       videosBytes = videos,
       imagesBytes = images,
       documentsBytes = docs,
-      otherBytes = remainderOther,
+      otherBytes = scannedOther,
+      systemAndAppsBytes = systemAndApps,
       scannedFilesCount = files.size,
       scannedFilesBytes = totalScannedBytes,
       videosCount = videosCount,
       imagesCount = imagesCount,
+      documentsCount = documentsCount,
+      otherCount = otherCount,
     )
   }
 
@@ -881,34 +946,71 @@ class StorageRepository(private val context: Context) {
     }
   }
 
-  private fun classifyFile(name: String, mime: String, folderPath: String): FileCategory {
+  private fun classifyFile(
+    name: String,
+    mime: String,
+    folderPath: String,
+    existingCategory: FileCategory? = null,
+  ): FileCategory {
     val lower = name.lowercase(Locale.ROOT)
     val lowerMime = mime.lowercase(Locale.ROOT)
+    val lowerFolder = folderPath.lowercase(Locale.ROOT)
+    val isDocOrDownloadPath =
+      lowerFolder.contains("download") ||
+        lowerFolder.contains("descargas") ||
+        lowerFolder.contains("document") ||
+        lowerFolder.contains("documentos")
+
     return when {
       lowerMime.startsWith("video/") ||
         lower.endsWith(".mp4") ||
         lower.endsWith(".mkv") ||
         lower.endsWith(".mov") ||
         lower.endsWith(".avi") ||
-        lower.endsWith(".webm") -> FileCategory.VIDEO
+        lower.endsWith(".webm") ||
+        lower.endsWith(".3gp") ||
+        lower.endsWith(".m4v") -> FileCategory.VIDEO
       lowerMime.startsWith("image/") ||
         lower.endsWith(".jpg") ||
         lower.endsWith(".jpeg") ||
         lower.endsWith(".png") ||
         lower.endsWith(".webp") ||
-        lower.endsWith(".heic") -> FileCategory.IMAGE
+        lower.endsWith(".heic") ||
+        lower.endsWith(".heif") ||
+        lower.endsWith(".gif") -> FileCategory.IMAGE
       lower.endsWith(".apk") ||
+        lower.endsWith(".xapk") ||
+        lower.endsWith(".apkm") ||
+        lower.endsWith(".aab") ||
         lower.endsWith(".zip") ||
         lower.endsWith(".rar") ||
         lower.endsWith(".7z") ||
+        lower.endsWith(".tar") ||
+        lower.endsWith(".gz") ||
         lower.endsWith(".pdf") ||
+        lower.endsWith(".doc") ||
         lower.endsWith(".docx") ||
+        lower.endsWith(".xls") ||
         lower.endsWith(".xlsx") ||
+        lower.endsWith(".ppt") ||
         lower.endsWith(".pptx") ||
+        lower.endsWith(".txt") ||
+        lower.endsWith(".csv") ||
+        lower.endsWith(".json") ||
+        lower.endsWith(".epub") ||
+        lower.endsWith(".iso") ||
+        lower.endsWith(".bin") ||
         lowerMime.contains("pdf") ||
         lowerMime.contains("zip") ||
+        lowerMime.contains("rar") ||
+        lowerMime.contains("7z") ||
         lowerMime.contains("android.package-archive") ||
-        folderPath.contains("Download", ignoreCase = true) -> FileCategory.DOCUMENT_ARCHIVE
+        lowerMime.contains("msword") ||
+        lowerMime.contains("officedocument") ||
+        lowerMime.startsWith("text/") ||
+        isDocOrDownloadPath -> FileCategory.DOCUMENT_ARCHIVE
+      existingCategory == FileCategory.VIDEO -> FileCategory.VIDEO
+      existingCategory == FileCategory.IMAGE -> FileCategory.IMAGE
       else -> FileCategory.OTHER
     }
   }
@@ -925,13 +1027,24 @@ class StorageRepository(private val context: Context) {
   private fun guessMimeFromName(name: String): String {
     val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
     return when (ext) {
-      "mp4", "mkv", "mov" -> "video/$ext"
+      "mp4", "mkv", "mov", "webm", "avi", "3gp" -> "video/$ext"
       "jpg", "jpeg" -> "image/jpeg"
       "png" -> "image/png"
       "webp" -> "image/webp"
+      "heic", "heif" -> "image/$ext"
+      "gif" -> "image/gif"
       "pdf" -> "application/pdf"
       "zip" -> "application/zip"
-      "apk" -> "application/vnd.android.package-archive"
+      "rar" -> "application/vnd.rar"
+      "7z" -> "application/x-7z-compressed"
+      "apk", "xapk", "apkm" -> "application/vnd.android.package-archive"
+      "doc" -> "application/msword"
+      "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      "xls" -> "application/vnd.ms-excel"
+      "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      "ppt" -> "application/vnd.ms-powerpoint"
+      "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+      "txt", "csv", "json" -> "text/plain"
       else -> "application/octet-stream"
     }
   }
@@ -958,7 +1071,6 @@ class StorageRepository(private val context: Context) {
     fun filterQuickCleanBucket(files: List<CleanableFile>, bucket: QuickCleanBucket): List<CleanableFile> {
       val now = System.currentTimeMillis()
       val thirtyDaysMs = 30L * 24L * 3600L * 1000L
-      val fourteenDaysMs = 14L * 24L * 3600L * 1000L
       return when (bucket) {
         QuickCleanBucket.OLD_SCREENSHOTS ->
           files
@@ -967,15 +1079,13 @@ class StorageRepository(private val context: Context) {
         QuickCleanBucket.DOWNLOADS_CLUTTER ->
           files
             .filter { file ->
-              val inDownloads = file.folderPath.contains("Download", ignoreCase = true)
-              val lower = file.name.lowercase(Locale.ROOT)
-              val isClutterExt =
-                lower.endsWith(".apk") ||
-                  lower.endsWith(".zip") ||
-                  lower.endsWith(".rar") ||
-                  lower.endsWith(".7z") ||
-                  (lower.endsWith(".pdf") && (now - file.lastModifiedEpochMs) > fourteenDaysMs)
-              inDownloads && (isClutterExt || (now - file.lastModifiedEpochMs) > fourteenDaysMs)
+              val lowerFolder = file.folderPath.lowercase(Locale.ROOT)
+              val inDownloadsOrDocs =
+                lowerFolder.contains("download") ||
+                  lowerFolder.contains("descargas") ||
+                  lowerFolder.contains("document") ||
+                  lowerFolder.contains("documentos")
+              file.category == FileCategory.DOCUMENT_ARCHIVE || inDownloadsOrDocs
             }
             .sortedByDescending { it.sizeBytes }
         QuickCleanBucket.POSSIBLE_DUPLICATES ->

@@ -16,7 +16,8 @@ enum class FileCategory(val label: String) {
 }
 
 enum class SizeFilter(val label: String, val minBytes: Long) {
-  ALL_10MB("Todos (>10 MB)", 10L * 1024L * 1024L),
+  ALL_ANY("Todos", 0L),
+  ALL_10MB(">10 MB", 10L * 1024L * 1024L),
   OVER_50MB(">50 MB", 50L * 1024L * 1024L),
   OVER_100MB(">100 MB", 100L * 1024L * 1024L),
   OVER_500MB(">500 MB", 500L * 1024L * 1024L),
@@ -40,9 +41,9 @@ enum class QuickCleanBucket(
     emptyMessage = "No se encontraron capturas mayores a 30 días.",
   ),
   DOWNLOADS_CLUTTER(
-    title = "Carpeta Descargas (Download)",
-    subtitle = "Instaladores .apk, comprimidos .zip y PDFs antiguos",
-    emptyMessage = "Tu carpeta de descargas está limpia de instaladores y archivos viejos.",
+    title = "Descargas, Documentos y APKs",
+    subtitle = "Archivos en Descargas, Documentos, carpetas autorizadas, APKs, ZIPs y PDFs",
+    emptyMessage = "No se detectaron descargas, documentos ni instaladores pendientes.",
   ),
   POSSIBLE_DUPLICATES(
     title = "Posibles Duplicados",
@@ -75,10 +76,13 @@ data class StorageBreakdown(
   val imagesBytes: Long = 0L,
   val documentsBytes: Long = 0L,
   val otherBytes: Long = 0L,
+  val systemAndAppsBytes: Long = 0L,
   val scannedFilesCount: Int = 0,
   val scannedFilesBytes: Long = 0L,
   val videosCount: Int = 0,
   val imagesCount: Int = 0,
+  val documentsCount: Int = 0,
+  val otherCount: Int = 0,
 ) {
   val usedFraction: Float
     get() = if (totalBytes > 0L) (usedBytes.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f) else 0f
@@ -109,6 +113,7 @@ data class CleanAnthiUiState(
   val hasAllStoragePermissions: Boolean = false,
   val permissionStatusLabel: String = "Verificando permisos…",
   val imagesQueryStatus: String = "Sin consulta de imágenes aún",
+  val docsQueryStatus: String = "Sin consulta de documentos/descargas aún",
   val permissionDenied: Boolean = false,
   val permissionPermanentlyBlocked: Boolean = false,
   val lastErrorMessage: String? = null,

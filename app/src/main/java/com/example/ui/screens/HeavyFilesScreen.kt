@@ -190,7 +190,7 @@ fun HeavyFilesScreen(
         HeavyFilesEmptyState(
           hasAnyScannedFiles = totalScannedCount > 0,
           onResetFilters = {
-            onSelectSizeFilter(SizeFilter.ALL_10MB)
+            onSelectSizeFilter(SizeFilter.ALL_ANY)
             onSelectTypeFilter(TypeFilter.ALL)
           },
           onScanRealClick = onScanRealClick,
