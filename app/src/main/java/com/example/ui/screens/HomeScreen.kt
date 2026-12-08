@@ -21,13 +21,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Radar
-import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Videocam
@@ -89,7 +89,6 @@ fun HomeScreen(
   onRequestPermissionsClick: () -> Unit,
   onConnectFolderClick: () -> Unit,
   onDisconnectFolder: (String) -> Unit,
-  onToggleDemoMode: (Boolean) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val breakdown = uiState.breakdown
@@ -137,51 +136,11 @@ fun HomeScreen(
       }
     }
 
-    if ((uiState.permissionDenied || uiState.lastErrorMessage != null) && !uiState.isDemoMode) {
-      item {
-        Surface(
-          color = AnthiRedDim.copy(alpha = 0.35f),
-          shape = RoundedCornerShape(16.dp),
-          border = BorderStroke(1.dp, AnthiRed.copy(alpha = 0.6f)),
-          modifier = Modifier.fillMaxWidth().testTag("permission_denied_banner"),
-        ) {
-          Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              Icon(
-                imageVector = Icons.Filled.WarningAmber,
-                contentDescription = null,
-                tint = AnthiRed,
-                modifier = Modifier.size(20.dp),
-              )
-              Spacer(modifier = Modifier.width(8.dp))
-              Text(
-                text =
-                  if (uiState.permissionDenied) "Permiso de medios/archivos requerido"
-                  else "Aviso de almacenamiento",
-                style = MaterialTheme.typography.titleMedium,
-                color = AnthiTextPrimary,
-              )
-            }
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-              text =
-                uiState.lastErrorMessage
-                  ?: "Sin permiso de almacenamiento Android bloquea la lectura de Videos, Imágenes y Descargas.",
-              style = MaterialTheme.typography.bodyMedium,
-              color = AnthiTextSecondary,
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedButton(
-              onClick = onRequestPermissionsClick,
-              border = BorderStroke(1.dp, AnthiRed.copy(alpha = 0.7f)),
-              shape = RoundedCornerShape(10.dp),
-              modifier = Modifier.testTag("retry_permissions_button"),
-            ) {
-              Text(text = "Reintentar permiso", color = Color(0xFFFECACA))
-            }
-          }
-        }
-      }
+    item {
+      PermissionAndScanStatusCard(
+        uiState = uiState,
+        onRequestPermissionsClick = onRequestPermissionsClick,
+      )
     }
 
     item {
@@ -191,10 +150,8 @@ fun HomeScreen(
     item {
       FolderConnectionCard(
         connectedFolders = uiState.connectedFolders,
-        isDemoMode = uiState.isDemoMode,
         onConnectFolderClick = onConnectFolderClick,
         onDisconnectFolder = onDisconnectFolder,
-        onToggleDemoMode = onToggleDemoMode,
       )
     }
 
@@ -527,12 +484,93 @@ private fun CategoryRow(
 }
 
 @Composable
+private fun PermissionAndScanStatusCard(
+  uiState: CleanAnthiUiState,
+  onRequestPermissionsClick: () -> Unit,
+) {
+  val isAlert = !uiState.hasStoragePermission || uiState.lastErrorMessage != null
+  val borderColor =
+    when {
+      !uiState.hasStoragePermission || uiState.permissionDenied -> AnthiRed.copy(alpha = 0.65f)
+      !uiState.hasAllStoragePermissions || uiState.lastErrorMessage != null -> AnthiAmber.copy(alpha = 0.65f)
+      else -> AnthiEmerald.copy(alpha = 0.45f)
+    }
+  val containerColor =
+    when {
+      !uiState.hasStoragePermission || uiState.permissionDenied -> AnthiRedDim.copy(alpha = 0.28f)
+      !uiState.hasAllStoragePermissions || uiState.lastErrorMessage != null -> AnthiSurfaceElevated
+      else -> AnthiEmeraldDim.copy(alpha = 0.18f)
+    }
+
+  Surface(
+    color = containerColor,
+    shape = RoundedCornerShape(18.dp),
+    border = BorderStroke(1.dp, borderColor),
+    modifier = Modifier.fillMaxWidth().testTag("permission_status_card"),
+  ) {
+    Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+          Icon(
+            imageVector = if (isAlert) Icons.Filled.WarningAmber else Icons.Filled.CheckCircle,
+            contentDescription = null,
+            tint = if (uiState.hasAllStoragePermissions) AnthiEmerald else if (uiState.hasStoragePermission) AnthiAmber else AnthiRed,
+            modifier = Modifier.size(20.dp),
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(
+            text = uiState.permissionStatusLabel,
+            style = MaterialTheme.typography.titleMedium,
+            color = AnthiTextPrimary,
+          )
+        }
+      }
+
+      Spacer(modifier = Modifier.height(6.dp))
+      Text(
+        text =
+          "Archivos reales encontrados: ${uiState.breakdown.scannedFilesCount} (${StorageRepository.formatBytes(uiState.breakdown.scannedFilesBytes)})",
+        fontFamily = JetBrainsMono,
+        fontSize = 12.sp,
+        color = AnthiCyan,
+      )
+
+      if (!uiState.lastErrorMessage.isNullOrBlank()) {
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+          text = uiState.lastErrorMessage,
+          style = MaterialTheme.typography.bodyMedium,
+          color = Color(0xFFFECACA),
+        )
+      }
+
+      if (!uiState.hasAllStoragePermissions || uiState.permissionDenied || uiState.lastErrorMessage != null) {
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedButton(
+          onClick = onRequestPermissionsClick,
+          border = BorderStroke(1.dp, AnthiCyan.copy(alpha = 0.7f)),
+          shape = RoundedCornerShape(10.dp),
+          modifier = Modifier.testTag("retry_permissions_button"),
+        ) {
+          Text(
+            text = if (uiState.hasStoragePermission) "Completar / Reintentar permisos" else "Solicitar permisos",
+            color = AnthiCyan,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
 private fun FolderConnectionCard(
   connectedFolders: List<ConnectedFolder>,
-  isDemoMode: Boolean,
   onConnectFolderClick: () -> Unit,
   onDisconnectFolder: (String) -> Unit,
-  onToggleDemoMode: (Boolean) -> Unit,
 ) {
   Surface(
     color = AnthiSurface,
@@ -550,7 +588,7 @@ private fun FolderConnectionCard(
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
-          text = "Carpetas del Dispositivo",
+          text = "Carpetas adicionales (opcional)",
           style = MaterialTheme.typography.titleMedium,
           color = AnthiTextPrimary,
         )
@@ -558,12 +596,12 @@ private fun FolderConnectionCard(
       Spacer(modifier = Modifier.height(6.dp))
       Text(
         text =
-          "Conecta Download, DCIM o Pictures mediante el selector seguro de Android (sin permisos invasivos) para detectar archivos pesados y duplicados reales.",
+          "Si Android restringe APKs, ZIPs o PDFs de otras apps en Descargas, puedes autorizar la carpeta Download aquí.",
         style = MaterialTheme.typography.bodyMedium,
         color = AnthiTextSecondary,
       )
 
-      if (connectedFolders.isNotEmpty() && !isDemoMode) {
+      if (connectedFolders.isNotEmpty()) {
         Spacer(modifier = Modifier.height(10.dp))
         connectedFolders.forEach { folder ->
           Surface(
@@ -600,51 +638,25 @@ private fun FolderConnectionCard(
 
       Spacer(modifier = Modifier.height(12.dp))
 
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      OutlinedButton(
+        onClick = onConnectFolderClick,
+        border = BorderStroke(1.dp, AnthiCyan.copy(alpha = 0.7f)),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().testTag("connect_folder_button"),
       ) {
-        OutlinedButton(
-          onClick = onConnectFolderClick,
-          border = BorderStroke(1.dp, AnthiCyan.copy(alpha = 0.7f)),
-          shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.weight(1f).testTag("connect_folder_button"),
-        ) {
-          Icon(
-            imageVector = Icons.Filled.CreateNewFolder,
-            contentDescription = null,
-            tint = AnthiCyan,
-            modifier = Modifier.size(18.dp),
-          )
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            text = "Conectar Carpeta",
-            color = AnthiCyan,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-
-        OutlinedButton(
-          onClick = { onToggleDemoMode(!isDemoMode) },
-          border = BorderStroke(1.dp, AnthiAmber.copy(alpha = 0.6f)),
-          shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.weight(1f).testTag("toggle_demo_button"),
-        ) {
-          Icon(
-            imageVector = Icons.Filled.Science,
-            contentDescription = null,
-            tint = AnthiAmber,
-            modifier = Modifier.size(18.dp),
-          )
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            text = if (isDemoMode) "Salir Demo" else "Modo Demo",
-            color = AnthiAmber,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
+        Icon(
+          imageVector = Icons.Filled.CreateNewFolder,
+          contentDescription = null,
+          tint = AnthiCyan,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          text = "Autorizar carpeta (Download / Documents)",
+          color = AnthiCyan,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
       }
     }
   }

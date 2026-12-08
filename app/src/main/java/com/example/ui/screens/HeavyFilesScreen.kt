@@ -22,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.FilterListOff
 import androidx.compose.material.icons.filled.Radar
-import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -76,7 +75,6 @@ fun HeavyFilesScreen(
   onClearSelection: () -> Unit,
   onRequestDelete: () -> Unit,
   onScanRealClick: () -> Unit,
-  onEnableDemoMode: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val selectedFiles = filteredFiles.filter { it.id in selectedFileIds }
@@ -196,7 +194,6 @@ fun HeavyFilesScreen(
             onSelectTypeFilter(TypeFilter.ALL)
           },
           onScanRealClick = onScanRealClick,
-          onEnableDemoMode = onEnableDemoMode,
         )
       } else {
         LazyColumn(
@@ -236,7 +233,6 @@ private fun HeavyFilesEmptyState(
   hasAnyScannedFiles: Boolean,
   onResetFilters: () -> Unit,
   onScanRealClick: () -> Unit,
-  onEnableDemoMode: () -> Unit,
 ) {
   Column(
     modifier = Modifier.fillMaxSize().padding(32.dp),
@@ -253,7 +249,7 @@ private fun HeavyFilesEmptyState(
     Text(
       text =
         if (hasAnyScannedFiles) "Sin archivos con este filtro"
-        else "Sin archivos pesados detectados aún",
+        else "Sin archivos pesados (>10 MB) detectados",
       style = MaterialTheme.typography.titleLarge,
       color = AnthiTextPrimary,
       textAlign = TextAlign.Center,
@@ -290,17 +286,6 @@ private fun HeavyFilesEmptyState(
         Icon(imageVector = Icons.Filled.Radar, contentDescription = null)
         Spacer(modifier = Modifier.width(8.dp))
         Text(text = stringResource(R.string.action_scan_real))
-      }
-      Spacer(modifier = Modifier.height(10.dp))
-      OutlinedButton(
-        onClick = onEnableDemoMode,
-        border = BorderStroke(1.dp, AnthiAmber.copy(alpha = 0.65f)),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Icon(imageVector = Icons.Filled.Science, contentDescription = null, tint = AnthiAmber)
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(text = stringResource(R.string.action_load_demo), color = AnthiAmber)
       }
     }
   }

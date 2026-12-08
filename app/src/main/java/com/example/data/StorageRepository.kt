@@ -38,13 +38,17 @@ import kotlinx.coroutines.withContext
 
 class StorageRepository(private val context: Context) {
 
-  private var demoFilesCache: MutableList<CleanableFile> = mutableListOf()
-  private var demoFreedBytes: Long = 0L
-
   data class DeviceCapacity(
     val totalBytes: Long,
     val freeBytes: Long,
     val usedBytes: Long,
+  )
+
+  data class PermissionStatus(
+    val anyGranted: Boolean,
+    val allGranted: Boolean,
+    val summaryLabel: String,
+    val missingLabels: List<String>,
   )
 
   fun requiredStoragePermissions(): Array<String> {
@@ -64,24 +68,76 @@ class StorageRepository(private val context: Context) {
     }
   }
 
-  fun hasMediaPermissions(): Boolean {
-    val perms =
-      buildList {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-          add(Manifest.permission.READ_MEDIA_IMAGES)
-          add(Manifest.permission.READ_MEDIA_VIDEO)
-          add(Manifest.permission.READ_MEDIA_AUDIO)
-        } else {
-          add(Manifest.permission.READ_EXTERNAL_STORAGE)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-          add(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-        }
+  fun readPermissionStatus(): PermissionStatus {
+    val required = requiredStoragePermissions()
+    val grantedMap =
+      required.associateWith { perm ->
+        ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
       }
-    return perms.any {
-      ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
-    }
+    val visualSelectedGranted =
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+        ContextCompat.checkSelfPermission(
+          context,
+          Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+        ) == PackageManager.PERMISSION_GRANTED
+
+    val effectiveImagesOrVideo =
+      visualSelectedGranted ||
+        grantedMap[Manifest.permission.READ_MEDIA_IMAGES] == true ||
+        grantedMap[Manifest.permission.READ_MEDIA_VIDEO] == true
+
+    val anyGranted = grantedMap.values.any { it } || visualSelectedGranted
+    val allGranted =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        effectiveImagesOrVideo && grantedMap[Manifest.permission.READ_MEDIA_AUDIO] == true
+      } else {
+        grantedMap.values.all { it }
+      }
+
+    fun shortName(perm: String): String =
+      when (perm) {
+        Manifest.permission.READ_MEDIA_IMAGES -> "Imágenes"
+        Manifest.permission.READ_MEDIA_VIDEO -> "Videos"
+        Manifest.permission.READ_MEDIA_AUDIO -> "Audio"
+        Manifest.permission.READ_EXTERNAL_STORAGE -> "Lectura de almacenamiento"
+        Manifest.permission.WRITE_EXTERNAL_STORAGE -> "Escritura de almacenamiento"
+        else -> perm.substringAfterLast('.')
+      }
+
+    val missing =
+      grantedMap
+        .filter { (perm, ok) ->
+          !ok &&
+            !(visualSelectedGranted &&
+              (perm == Manifest.permission.READ_MEDIA_IMAGES ||
+                perm == Manifest.permission.READ_MEDIA_VIDEO))
+        }
+        .keys
+        .map(::shortName)
+
+    val label =
+      when {
+        allGranted && visualSelectedGranted ->
+          "Acceso parcial (fotos/videos seleccionados) + Audio • Android API ${Build.VERSION.SDK_INT}"
+        allGranted ->
+          "Permisos concedidos • Android API ${Build.VERSION.SDK_INT}"
+        anyGranted ->
+          "Permisos parciales (faltan: ${missing.joinToString(", ")}) • Android API ${Build.VERSION.SDK_INT}"
+        else ->
+          "Sin permisos de medios/archivos • Android API ${Build.VERSION.SDK_INT}"
+      }
+
+    return PermissionStatus(
+      anyGranted = anyGranted,
+      allGranted = allGranted,
+      summaryLabel = label,
+      missingLabels = missing,
+    )
   }
+
+  fun hasMediaPermissions(): Boolean = readPermissionStatus().anyGranted
+
+  fun hasAllMediaPermissions(): Boolean = readPermissionStatus().allGranted
 
   fun readRealDeviceCapacity(): DeviceCapacity {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -167,44 +223,42 @@ class StorageRepository(private val context: Context) {
       val scannedFiles = mutableListOf<CleanableFile>()
       val scanErrors = mutableListOf<String>()
 
-      // 1. Scan MediaStore real device media (Videos, Images/Screenshots, Audio, Downloads/Documents)
-      if (hasMediaPermissions()) {
+      // 1. Always attempt MediaStore queries so granted or OS-accessible collections load immediately
+      scanMediaStoreCollection(
+        uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+        forcedCategory = FileCategory.VIDEO,
+        defaultFolder = "Movies",
+        sourceLabel = "Videos",
+        sink = scannedFiles,
+        errors = scanErrors,
+      )
+      scanMediaStoreCollection(
+        uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+        forcedCategory = FileCategory.IMAGE,
+        defaultFolder = "Pictures",
+        sourceLabel = "Imágenes",
+        sink = scannedFiles,
+        errors = scanErrors,
+      )
+      scanMediaStoreCollection(
+        uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+        forcedCategory = FileCategory.OTHER,
+        defaultFolder = "Music",
+        sourceLabel = "Audio",
+        sink = scannedFiles,
+        errors = scanErrors,
+      )
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         scanMediaStoreCollection(
-          uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-          forcedCategory = FileCategory.VIDEO,
-          defaultFolder = "Movies",
-          sourceLabel = "Videos",
+          uri = MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+          forcedCategory = FileCategory.DOCUMENT_ARCHIVE,
+          defaultFolder = "Download",
+          sourceLabel = "Descargas",
           sink = scannedFiles,
           errors = scanErrors,
         )
-        scanMediaStoreCollection(
-          uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-          forcedCategory = FileCategory.IMAGE,
-          defaultFolder = "Pictures",
-          sourceLabel = "Imágenes",
-          sink = scannedFiles,
-          errors = scanErrors,
-        )
-        scanMediaStoreCollection(
-          uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-          forcedCategory = FileCategory.OTHER,
-          defaultFolder = "Music",
-          sourceLabel = "Audio",
-          sink = scannedFiles,
-          errors = scanErrors,
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-          scanMediaStoreCollection(
-            uri = MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-            forcedCategory = FileCategory.DOCUMENT_ARCHIVE,
-            defaultFolder = "Download",
-            sourceLabel = "Descargas",
-            sink = scannedFiles,
-            errors = scanErrors,
-          )
-        }
-        scanMediaStoreFilesDocs(scannedFiles, scanErrors)
       }
+      scanMediaStoreFilesDocs(scannedFiles, scanErrors)
 
       // 2. Scan public Download & Documents directories when directly readable
       scanPublicDirectory(Environment.DIRECTORY_DOWNLOADS, "Download", scannedFiles)
@@ -231,12 +285,15 @@ class StorageRepository(private val context: Context) {
       val deduplicated =
         scannedFiles.distinctBy { "${it.name.lowercase(Locale.ROOT)}::${it.sizeBytes}::${it.folderPath.lowercase(Locale.ROOT)}" }
       val annotatedFiles = annotateDuplicates(deduplicated)
-      val breakdown = buildBreakdown(capacity = capacity, files = annotatedFiles, isDemo = false)
+      val breakdown = buildBreakdown(capacity = capacity, files = annotatedFiles)
+      val permStatus = readPermissionStatus()
       val diagnostic =
         when {
+          !permStatus.anyGranted && annotatedFiles.isEmpty() ->
+            "Permisos de almacenamiento/medios no concedidos (${permStatus.missingLabels.joinToString(", ")}). Toca Reintentar permisos."
           scanErrors.isNotEmpty() -> scanErrors.joinToString(" | ")
-          hasMediaPermissions() && annotatedFiles.isEmpty() ->
-            "Permiso concedido, pero Android reportó 0 archivos en MediaStore/Descargas en este dispositivo."
+          permStatus.anyGranted && annotatedFiles.isEmpty() ->
+            "Permisos activos (${permStatus.summaryLabel}), pero MediaStore devolvió 0 archivos reales en este dispositivo/emulador."
           else -> null
         }
       ScanResult(
@@ -244,28 +301,6 @@ class StorageRepository(private val context: Context) {
         files = annotatedFiles.sortedByDescending { it.sizeBytes },
         warningOrError = diagnostic,
       )
-    }
-
-  suspend fun scanDemoStorage(resetDataset: Boolean): Pair<StorageBreakdown, List<CleanableFile>> =
-    withContext(Dispatchers.IO) {
-      if (resetDataset || demoFilesCache.isEmpty()) {
-        demoFilesCache = createRealisticDemoFiles().toMutableList()
-        demoFreedBytes = 0L
-      }
-      val realCapacity = readRealDeviceCapacity()
-      val baseTotal = if (realCapacity.totalBytes > 0L) realCapacity.totalBytes else 128L * GB
-      val files = annotateDuplicates(demoFilesCache)
-      val sumDemoFiles = files.sumOf { it.sizeBytes }
-      val systemOverhead = (baseTotal * 0.28).toLong()
-      val used = (systemOverhead + sumDemoFiles).coerceAtMost(baseTotal)
-      val free = (baseTotal - used).coerceAtLeast(0L)
-      val breakdown =
-        buildBreakdown(
-          capacity = DeviceCapacity(totalBytes = baseTotal, freeBytes = free, usedBytes = used),
-          files = files,
-          isDemo = true,
-        )
-      breakdown to files.sortedByDescending { it.sizeBytes }
     }
 
   data class DeleteResult(
@@ -277,18 +312,8 @@ class StorageRepository(private val context: Context) {
     val errorMessage: String? = null,
   )
 
-  suspend fun deleteFiles(
-    filesToDelete: List<CleanableFile>,
-    isDemoMode: Boolean,
-  ): DeleteResult =
+  suspend fun deleteFiles(filesToDelete: List<CleanableFile>): DeleteResult =
     withContext(Dispatchers.IO) {
-      if (isDemoMode) {
-        val ids = filesToDelete.map { it.id }.toSet()
-        val freed = filesToDelete.sumOf { it.sizeBytes }
-        demoFilesCache.removeAll { it.id in ids }
-        demoFreedBytes += freed
-        return@withContext DeleteResult(deletedIds = ids, deletedBytes = freed, failedCount = 0)
-      }
 
       val deletedIds = mutableSetOf<String>()
       var deletedBytes = 0L
@@ -447,7 +472,6 @@ class StorageRepository(private val context: Context) {
               mimeType = mime,
               contentUri = docUri.toString(),
               isScreenshot = screenshot,
-              isDemo = false,
             )
           )
         }
@@ -481,7 +505,6 @@ class StorageRepository(private val context: Context) {
             mimeType = mime,
             contentUri = null,
             isScreenshot = isScreenshotFile(file.name, rel),
-            isDemo = false,
           )
         )
       }
@@ -517,7 +540,7 @@ class StorageRepository(private val context: Context) {
         context.contentResolver.query(
           uri,
           projection,
-          "${MediaStore.MediaColumns.SIZE} > 0",
+          null,
           null,
           "${MediaStore.MediaColumns.SIZE} DESC",
         )
@@ -533,7 +556,11 @@ class StorageRepository(private val context: Context) {
         val mediaId = cursor.getLong(idCol)
         val name = cursor.getString(nameCol) ?: continue
         val mime = cursor.getString(mimeCol) ?: guessMimeFromName(name)
-        val size = cursor.getLong(sizeCol)
+        val itemUri = ContentUris.withAppendedId(uri, mediaId)
+        var size = if (!cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
+        if (size <= 0L) {
+          size = queryUriLength(itemUri)
+        }
         if (size <= 0L) continue
         val dateSec = cursor.getLong(dateCol)
         val modifiedMs = if (dateSec > 0L) dateSec * 1000L else System.currentTimeMillis()
@@ -544,7 +571,6 @@ class StorageRepository(private val context: Context) {
           } else {
             rawFolder?.let { File(it).parentFile?.name } ?: defaultFolder
           }
-        val itemUri = ContentUris.withAppendedId(uri, mediaId)
         val category = forcedCategory ?: classifyFile(name, mime, folderPath)
         sink.add(
           CleanableFile(
@@ -557,7 +583,6 @@ class StorageRepository(private val context: Context) {
             mimeType = mime,
             contentUri = itemUri.toString(),
             isScreenshot = isScreenshotFile(name, folderPath),
-            isDemo = false,
           )
         )
       }
@@ -565,6 +590,16 @@ class StorageRepository(private val context: Context) {
       errors.add("$sourceLabel: ${t.javaClass.simpleName}: ${t.localizedMessage ?: "error de lectura"}")
     } finally {
       cursor?.close()
+    }
+  }
+
+  private fun queryUriLength(uri: Uri): Long {
+    return try {
+      context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+        afd.length.takeIf { it > 0L } ?: 0L
+      } ?: 0L
+    } catch (_: Throwable) {
+      0L
     }
   }
 
@@ -589,7 +624,7 @@ class StorageRepository(private val context: Context) {
       )
 
     val selection =
-      "${MediaStore.MediaColumns.SIZE} > 0 AND (${MediaStore.Files.FileColumns.MEDIA_TYPE} = ${MediaStore.Files.FileColumns.MEDIA_TYPE_NONE} OR ${MediaStore.Files.FileColumns.MEDIA_TYPE} = ${MediaStore.Files.FileColumns.MEDIA_TYPE_DOCUMENT})"
+      "${MediaStore.Files.FileColumns.MEDIA_TYPE} = ${MediaStore.Files.FileColumns.MEDIA_TYPE_NONE} OR ${MediaStore.Files.FileColumns.MEDIA_TYPE} = ${MediaStore.Files.FileColumns.MEDIA_TYPE_DOCUMENT}"
 
     var cursor: Cursor? = null
     try {
@@ -613,7 +648,11 @@ class StorageRepository(private val context: Context) {
         val mediaId = cursor.getLong(idCol)
         val name = cursor.getString(nameCol) ?: continue
         val mime = cursor.getString(mimeCol) ?: guessMimeFromName(name)
-        val size = cursor.getLong(sizeCol)
+        val itemUri = ContentUris.withAppendedId(filesUri, mediaId)
+        var size = if (!cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
+        if (size <= 0L) {
+          size = queryUriLength(itemUri)
+        }
         if (size <= 0L) continue
         val dateSec = cursor.getLong(dateCol)
         val modifiedMs = if (dateSec > 0L) dateSec * 1000L else System.currentTimeMillis()
@@ -624,7 +663,6 @@ class StorageRepository(private val context: Context) {
           } else {
             rawFolder?.let { File(it).parentFile?.name } ?: "Documents"
           }
-        val itemUri = ContentUris.withAppendedId(filesUri, mediaId)
         sink.add(
           CleanableFile(
             id = itemUri.toString(),
@@ -636,7 +674,6 @@ class StorageRepository(private val context: Context) {
             mimeType = mime,
             contentUri = itemUri.toString(),
             isScreenshot = isScreenshotFile(name, folderPath),
-            isDemo = false,
           )
         )
       }
@@ -673,7 +710,6 @@ class StorageRepository(private val context: Context) {
             mimeType = mime,
             contentUri = null,
             isScreenshot = isScreenshotFile(file.name, rel),
-            isDemo = false,
           )
         )
       }
@@ -685,14 +721,15 @@ class StorageRepository(private val context: Context) {
   private fun buildBreakdown(
     capacity: DeviceCapacity,
     files: List<CleanableFile>,
-    isDemo: Boolean,
   ): StorageBreakdown {
     var videos = 0L
     var images = 0L
     var docs = 0L
     var scannedOther = 0L
+    var totalScannedBytes = 0L
 
     for (file in files) {
+      totalScannedBytes += file.sizeBytes
       when (file.category) {
         FileCategory.VIDEO -> videos += file.sizeBytes
         FileCategory.IMAGE -> images += file.sizeBytes
@@ -713,7 +750,7 @@ class StorageRepository(private val context: Context) {
       documentsBytes = docs,
       otherBytes = remainderOther,
       scannedFilesCount = files.size,
-      isDemoMode = isDemo,
+      scannedFilesBytes = totalScannedBytes,
     )
   }
 
@@ -819,177 +856,6 @@ class StorageRepository(private val context: Context) {
       "apk" -> "application/vnd.android.package-archive"
       else -> "application/octet-stream"
     }
-  }
-
-  private fun createRealisticDemoFiles(): List<CleanableFile> {
-    val now = System.currentTimeMillis()
-    val dayMs = 24L * 3600L * 1000L
-    return listOf(
-      CleanableFile(
-        id = "demo_vid_1",
-        name = "VID_20251114_Concierto_4K.mp4",
-        folderPath = "DCIM/Camera",
-        sizeBytes = 1_480_000_000L,
-        lastModifiedEpochMs = now - 19 * dayMs,
-        category = FileCategory.VIDEO,
-        mimeType = "video/mp4",
-        isDemo = true,
-      ),
-      CleanableFile(
-        id = "demo_vid_2",
-        name = "Grabacion_pantalla_tutorial_completo.mp4",
-        folderPath = "Movies/ScreenRecords",
-        sizeBytes = 685_000_000L,
-        lastModifiedEpochMs = now - 28 * dayMs,
-        category = FileCategory.VIDEO,
-        mimeType = "video/mp4",
-        isDemo = true,
-      ),
-      CleanableFile(
-        id = "demo_vid_3",
-        name = "VID-WA-20251003-Viaje_Sierra.mp4",
-        folderPath = "WhatsApp/Media/WhatsApp Video",
-        sizeBytes = 312_400_000L,
-        lastModifiedEpochMs = now - 42 * dayMs,
-        category = FileCategory.VIDEO,
-        mimeType = "video/mp4",
-        isDemo = true,
-      ),
-      CleanableFile(
-        id = "demo_vid_3_dup",
-        name = "VID-WA-20251003-Viaje_Sierra (1).mp4",
-        folderPath = "Download",
-        sizeBytes = 312_400_000L,
-        lastModifiedEpochMs = now - 11 * dayMs,
-        category = FileCategory.VIDEO,
-        mimeType = "video/mp4",
-        isDemo = true,
-      ),
-      CleanableFile(
-        id = "demo_zip_1",
-        name = "backup_fotos_octubre_2025.zip",
-        folderPath = "Download",
-        sizeBytes = 540_200_000L,
-        lastModifiedEpochMs = now - 37 * dayMs,
-        category = FileCategory.DOCUMENT_ARCHIVE,
-        mimeType = "application/zip",
-        isDemo = true,
-      ),
-      CleanableFile(
-        id = "demo_apk_1",
-        name = "installer_studio_beta_v4.2.apk",
-        folderPath = "Download",
-        sizeBytes = 148_900_000L,
-        lastModifiedEpochMs = now - 25 * dayMs,
-        category = FileCategory.DOCUMENT_ARCHIVE,
-        mimeType = "application/vnd.android.package-archive",
-        isDemo = true,
-      ),
-      CleanableFile(
-        id = "demo_apk_2",
-        name = "app_compilacion_debug_antigua.apk",
-        folderPath = "Download",
-        sizeBytes = 76_400_000L,
-        lastModifiedEpochMs = now - 49 * dayMs,
-        category = FileCategory.DOCUMENT_ARCHIVE,
-        mimeType = "application/vnd.android.package-archive",
-        isDemo = true,
-      ),
-      CleanableFile(
-        id = "demo_pdf_1",
-        name = "Catalogo_Proveedor_2025_AltaRes.pdf",
-        folderPath = "Download",
-        sizeBytes = 64_800_000L,
-        lastModifiedEpochMs = now - 54 * dayMs,
-        category = FileCategory.DOCUMENT_ARCHIVE,
-        mimeType = "application/pdf",
-        isDemo = true,
-      ),
-      CleanableFile(
-        id = "demo_pdf_1_dup",
-        name = "Catalogo_Proveedor_2025_AltaRes (1).pdf",
-        folderPath = "Download",
-        sizeBytes = 64_800_000L,
-        lastModifiedEpochMs = now - 16 * dayMs,
-        category = FileCategory.DOCUMENT_ARCHIVE,
-        mimeType = "application/pdf",
-        isDemo = true,
-      ),
-      CleanableFile(
-        id = "demo_img_1",
-        name = "Panorama_Montaña_RAW_export.png",
-        folderPath = "DCIM/Camera",
-        sizeBytes = 28_600_000L,
-        lastModifiedEpochMs = now - 15 * dayMs,
-        category = FileCategory.IMAGE,
-        mimeType = "image/png",
-        isDemo = true,
-      ),
-      CleanableFile(
-        id = "demo_img_2",
-        name = "IMG_20251101_Evento_Nocturno.jpg",
-        folderPath = "Pictures/Edits",
-        sizeBytes = 14_200_000L,
-        lastModifiedEpochMs = now - 31 * dayMs,
-        category = FileCategory.IMAGE,
-        mimeType = "image/jpeg",
-        isDemo = true,
-      ),
-      CleanableFile(
-        id = "demo_img_2_dup",
-        name = "IMG_20251101_Evento_Nocturno-copia.jpg",
-        folderPath = "Download",
-        sizeBytes = 14_200_000L,
-        lastModifiedEpochMs = now - 9 * dayMs,
-        category = FileCategory.IMAGE,
-        mimeType = "image/jpeg",
-        isDemo = true,
-      ),
-      CleanableFile(
-        id = "demo_scr_1",
-        name = "Screenshot_20251012-184421_Comprobante.png",
-        folderPath = "Pictures/Screenshots",
-        sizeBytes = 5_400_000L,
-        lastModifiedEpochMs = now - 58 * dayMs,
-        category = FileCategory.IMAGE,
-        mimeType = "image/png",
-        isScreenshot = true,
-        isDemo = true,
-      ),
-      CleanableFile(
-        id = "demo_scr_2",
-        name = "Screenshot_20251019-092110_MapaRuta.png",
-        folderPath = "Pictures/Screenshots",
-        sizeBytes = 4_850_000L,
-        lastModifiedEpochMs = now - 49 * dayMs,
-        category = FileCategory.IMAGE,
-        mimeType = "image/png",
-        isScreenshot = true,
-        isDemo = true,
-      ),
-      CleanableFile(
-        id = "demo_scr_3",
-        name = "Screenshot_20251102-221405_Receta.png",
-        folderPath = "Pictures/Screenshots",
-        sizeBytes = 3_920_000L,
-        lastModifiedEpochMs = now - 35 * dayMs,
-        category = FileCategory.IMAGE,
-        mimeType = "image/png",
-        isScreenshot = true,
-        isDemo = true,
-      ),
-      CleanableFile(
-        id = "demo_scr_4",
-        name = "Screenshot_20251129-120844_Factura.png",
-        folderPath = "Pictures/Screenshots",
-        sizeBytes = 3_150_000L,
-        lastModifiedEpochMs = now - 8 * dayMs,
-        category = FileCategory.IMAGE,
-        mimeType = "image/png",
-        isScreenshot = true,
-        isDemo = true,
-      ),
-    )
   }
 
   companion object {

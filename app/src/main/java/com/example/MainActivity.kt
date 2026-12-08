@@ -26,15 +26,22 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import android.content.ContextWrapper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.StorageRepository
 import com.example.model.AppTab
@@ -80,7 +87,10 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
       onResult = { uri -> viewModel.onFolderTreeGranted(uri) },
     )
 
-  val activity = context as? Activity
+  val activity = remember(context) { context.findActivity() }
+  val lifecycleOwner = LocalLifecycleOwner.current
+  var askedPermissionsOnLaunch by rememberSaveable { mutableStateOf(false) }
+
   val permissionsLauncher =
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -102,9 +112,12 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
       },
     )
 
-  LaunchedEffect(Unit) {
-    if (!viewModel.hasMediaPermissions()) {
-      permissionsLauncher.launch(viewModel.requiredStoragePermissions())
+  LaunchedEffect(lifecycleOwner) {
+    lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      if (!askedPermissionsOnLaunch && !viewModel.hasAllMediaPermissions()) {
+        askedPermissionsOnLaunch = true
+        permissionsLauncher.launch(viewModel.requiredStoragePermissions())
+      }
     }
   }
 
@@ -144,10 +157,7 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
     containerColor = AnthiBackground,
     contentWindowInsets = WindowInsets(0, 0, 0, 0),
     topBar = {
-      CleanAnthiHeader(
-        isDemoMode = uiState.isDemoMode,
-        onExitDemo = { viewModel.setDemoMode(false) },
-      )
+      CleanAnthiHeader()
     },
     bottomBar = {
       CleanAnthiBottomBar(
@@ -179,7 +189,7 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
               HomeScreen(
                 uiState = uiState,
                 onScanClick = {
-                  if (!uiState.isDemoMode && !viewModel.hasMediaPermissions()) {
+                  if (!viewModel.hasAllMediaPermissions()) {
                     permissionsLauncher.launch(viewModel.requiredStoragePermissions())
                   } else {
                     viewModel.refreshStorage(animate = true)
@@ -190,7 +200,6 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
                 },
                 onConnectFolderClick = { folderPickerLauncher.launch(null) },
                 onDisconnectFolder = viewModel::disconnectFolder,
-                onToggleDemoMode = viewModel::setDemoMode,
               )
             AppTab.HEAVY_FILES ->
               HeavyFilesScreen(
@@ -205,20 +214,19 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
                 onToggleSelectAll = viewModel::toggleSelectAll,
                 onClearSelection = viewModel::clearSelection,
                 onRequestDelete = {
-                  if (!uiState.isDemoMode && !viewModel.hasMediaPermissions()) {
+                  if (!viewModel.hasMediaPermissions()) {
                     permissionsLauncher.launch(viewModel.requiredStoragePermissions())
                   } else {
                     viewModel.requestDeleteSelected()
                   }
                 },
                 onScanRealClick = {
-                  if (!uiState.isDemoMode && !viewModel.hasMediaPermissions()) {
+                  if (!viewModel.hasAllMediaPermissions()) {
                     permissionsLauncher.launch(viewModel.requiredStoragePermissions())
                   } else {
                     viewModel.refreshStorage(animate = true)
                   }
                 },
-                onEnableDemoMode = { viewModel.setDemoMode(true) },
               )
             AppTab.QUICK_CLEAN ->
               QuickCleanScreen(
@@ -232,7 +240,7 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
                 onSelectSuggestedCopies = viewModel::selectSuggestedCopies,
                 onClearSelection = viewModel::clearSelection,
                 onRequestDelete = {
-                  if (!uiState.isDemoMode && !viewModel.hasMediaPermissions()) {
+                  if (!viewModel.hasMediaPermissions()) {
                     permissionsLauncher.launch(viewModel.requiredStoragePermissions())
                   } else {
                     viewModel.requestDeleteSelected()
@@ -252,12 +260,18 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
       count = pendingFiles.size,
       totalBytes = pendingFiles.sumOf { it.sizeBytes },
       isDeleting = uiState.isDeleting,
-      isDemoMode = uiState.isDemoMode,
       onConfirm = viewModel::confirmDelete,
       onDismiss = viewModel::cancelDelete,
     )
   }
 }
+
+private tailrec fun Context.findActivity(): Activity? =
+  when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+  }
 
 private fun openSystemStorageSettings(context: Context) {
   val candidates =

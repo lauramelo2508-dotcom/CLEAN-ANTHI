@@ -101,8 +101,6 @@ import java.util.Locale
 
 @Composable
 fun CleanAnthiHeader(
-  isDemoMode: Boolean,
-  onExitDemo: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   Surface(
@@ -165,51 +163,6 @@ fun CleanAnthiHeader(
             color = AnthiTextSecondary,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
           )
-        }
-      }
-
-      AnimatedVisibility(visible = isDemoMode) {
-        Surface(
-          color = AnthiAmberDim.copy(alpha = 0.45f),
-          shape = RoundedCornerShape(12.dp),
-          border = BorderStroke(1.dp, AnthiAmber.copy(alpha = 0.5f)),
-          modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              modifier = Modifier.weight(1f),
-            ) {
-              Icon(
-                imageVector = Icons.Filled.AutoAwesome,
-                contentDescription = null,
-                tint = AnthiAmber,
-                modifier = Modifier.size(16.dp),
-              )
-              Spacer(modifier = Modifier.width(8.dp))
-              Text(
-                text = "Modo prueba activo (archivos de ejemplo locales)",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFFFDE68A),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-            TextButton(
-              onClick = onExitDemo,
-              modifier = Modifier.testTag("exit_demo_button"),
-            ) {
-              Text(
-                text = "Modo real",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                color = AnthiAmber,
-              )
-            }
-          }
         }
       }
     }
@@ -562,7 +515,6 @@ fun ConfirmPermanentDeleteDialog(
   count: Int,
   totalBytes: Long,
   isDeleting: Boolean,
-  isDemoMode: Boolean,
   onConfirm: () -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -595,22 +547,12 @@ fun ConfirmPermanentDeleteDialog(
       )
     },
     text = {
-      Column {
-        Text(
-          text =
-            "¿Eliminar permanentemente $count archivos para liberar $sizeText? Esta acción no se puede deshacer.",
-          style = MaterialTheme.typography.bodyLarge,
-          color = AnthiTextSecondary,
-        )
-        if (isDemoMode) {
-          Spacer(modifier = Modifier.height(10.dp))
-          Text(
-            text = "Modo prueba: solo se eliminarán de la muestra local de ejemplo.",
-            style = MaterialTheme.typography.labelMedium,
-            color = AnthiAmber,
-          )
-        }
-      }
+      Text(
+        text =
+          "¿Eliminar permanentemente $count archivos para liberar $sizeText? Esta acción no se puede deshacer.",
+        style = MaterialTheme.typography.bodyLarge,
+        color = AnthiTextSecondary,
+      )
     },
     confirmButton = {
       Button(

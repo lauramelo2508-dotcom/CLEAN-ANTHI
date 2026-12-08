@@ -62,7 +62,6 @@ data class CleanableFile(
   val mimeType: String,
   val contentUri: String? = null,
   val isScreenshot: Boolean = false,
-  val isDemo: Boolean = false,
   val duplicateGroupKey: String? = null,
   val isSuggestedCopy: Boolean = false,
 )
@@ -77,7 +76,7 @@ data class StorageBreakdown(
   val documentsBytes: Long = 0L,
   val otherBytes: Long = 0L,
   val scannedFilesCount: Int = 0,
-  val isDemoMode: Boolean = false,
+  val scannedFilesBytes: Long = 0L,
 ) {
   val usedFraction: Float
     get() = if (totalBytes > 0L) (usedBytes.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f) else 0f
@@ -104,8 +103,9 @@ data class CleanAnthiUiState(
   val lastScanTimeLabel: String = "Sin escanear aún",
   val pendingDeleteIds: Set<String> = emptySet(),
   val isDeleting: Boolean = false,
-  val isDemoMode: Boolean = false,
   val hasStoragePermission: Boolean = false,
+  val hasAllStoragePermissions: Boolean = false,
+  val permissionStatusLabel: String = "Verificando permisos…",
   val permissionDenied: Boolean = false,
   val permissionPermanentlyBlocked: Boolean = false,
   val lastErrorMessage: String? = null,

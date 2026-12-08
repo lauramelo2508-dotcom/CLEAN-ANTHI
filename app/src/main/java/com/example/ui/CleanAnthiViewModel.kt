@@ -33,7 +33,14 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
   private var pendingSystemDeleteBytes: Long = 0L
 
   init {
-    _uiState.update { it.copy(hasStoragePermission = repository.hasMediaPermissions()) }
+    val permStatus = repository.readPermissionStatus()
+    _uiState.update {
+      it.copy(
+        hasStoragePermission = permStatus.anyGranted,
+        hasAllStoragePermissions = permStatus.allGranted,
+        permissionStatusLabel = permStatus.summaryLabel,
+      )
+    }
     refreshStorage(animate = false)
   }
 
@@ -41,31 +48,41 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
 
   fun hasMediaPermissions(): Boolean = repository.hasMediaPermissions()
 
+  fun hasAllMediaPermissions(): Boolean = repository.hasAllMediaPermissions()
+
   fun onPermissionsResult(results: Map<String, Boolean>, canShowRationale: Boolean) {
-    val granted = results.values.any { it } || repository.hasMediaPermissions()
+    val permStatus = repository.readPermissionStatus()
+    val anyGranted = permStatus.anyGranted || results.values.any { it }
+    val allGranted = permStatus.allGranted
     val deniedNames =
-      results.filterValues { !it }.keys.joinToString(", ") { it.substringAfterLast('.') }
-    val permanentlyBlocked = !granted && results.isNotEmpty() && !canShowRationale
+      if (permStatus.missingLabels.isNotEmpty()) {
+        permStatus.missingLabels.joinToString(", ")
+      } else {
+        results.filterValues { !it }.keys.joinToString(", ") { it.substringAfterLast('.') }
+      }
+    val permanentlyBlocked = !anyGranted && results.isNotEmpty() && !canShowRationale
     val reasonMsg =
       when {
-        granted -> null
+        allGranted -> null
+        anyGranted ->
+          "Acceso parcial concedido. Faltan permisos: $deniedNames. Toca 'Reintentar permiso' para completar el acceso."
         permanentlyBlocked ->
-          "Permiso bloqueado por Android ($deniedNames). Toca 'Reintentar permiso' para solicitarlo de nuevo o conecta una carpeta abajo."
+          "Android bloqueó el cuadro de permisos tras rechazos previos ($deniedNames). Toca 'Reintentar permiso' o autoriza una carpeta abajo."
         else ->
-          "Permiso denegado ($deniedNames): no se puede leer Videos, Imágenes ni Descargas. Toca 'Reintentar permiso'."
+          "Permiso denegado ($deniedNames): Android impide leer Videos, Imágenes y Descargas. Toca 'Reintentar permiso'."
       }
     _uiState.update {
       it.copy(
-        hasStoragePermission = granted,
-        permissionDenied = !granted,
+        hasStoragePermission = anyGranted,
+        hasAllStoragePermissions = allGranted,
+        permissionStatusLabel = permStatus.summaryLabel,
+        permissionDenied = !anyGranted,
         permissionPermanentlyBlocked = permanentlyBlocked,
         lastErrorMessage = reasonMsg,
         statusMessage = reasonMsg,
       )
     }
-    if (granted) {
-      refreshStorage(animate = true)
-    }
+    refreshStorage(animate = anyGranted)
   }
 
   fun setTab(tab: AppTab) {
@@ -92,13 +109,7 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
 
       try {
         val folders = repository.getConnectedFolders()
-        val scanResult =
-          if (_uiState.value.isDemoMode) {
-            val (b, f) = repository.scanDemoStorage(resetDataset = false)
-            StorageRepository.ScanResult(b, f, null)
-          } else {
-            repository.scanRealStorage()
-          }
+        val scanResult = repository.scanRealStorage()
 
         if (animate) {
           _uiState.update { it.copy(scanProgress = 1f) }
@@ -106,19 +117,21 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         val timeLabel = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-        val grantedNow = repository.hasMediaPermissions()
+        val permStatus = repository.readPermissionStatus()
         _uiState.update { state ->
           val validIds = scanResult.files.map { it.id }.toSet()
           state.copy(
             breakdown = scanResult.breakdown,
             allFiles = scanResult.files,
             connectedFolders = folders,
-            hasStoragePermission = grantedNow,
-            permissionDenied = if (grantedNow) false else state.permissionDenied,
+            hasStoragePermission = permStatus.anyGranted,
+            hasAllStoragePermissions = permStatus.allGranted,
+            permissionStatusLabel = permStatus.summaryLabel,
+            permissionDenied = if (permStatus.anyGranted) false else state.permissionDenied,
             permissionPermanentlyBlocked =
-              if (grantedNow) false else state.permissionPermanentlyBlocked,
+              if (permStatus.anyGranted) false else state.permissionPermanentlyBlocked,
             lastErrorMessage =
-              scanResult.warningOrError ?: if (grantedNow) null else state.lastErrorMessage,
+              scanResult.warningOrError ?: if (permStatus.allGranted) null else state.lastErrorMessage,
             selectedFileIds = state.selectedFileIds.intersect(validIds),
             isScanning = false,
             scanProgress = 0f,
@@ -144,10 +157,7 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
     val folder = repository.persistFolderPermission(uri)
     if (folder != null) {
       _uiState.update {
-        it.copy(
-          isDemoMode = false,
-          statusMessage = "Carpeta conectada: ${folder.displayName}",
-        )
+        it.copy(statusMessage = "Carpeta conectada: ${folder.displayName}")
       }
       refreshStorage(animate = true)
     } else {
@@ -161,46 +171,6 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
     repository.releaseFolderPermission(uriString)
     _uiState.update { it.copy(statusMessage = "Carpeta desconectada del análisis.") }
     refreshStorage(animate = false)
-  }
-
-  fun setDemoMode(enabled: Boolean) {
-    viewModelScope.launch {
-      _uiState.update {
-        it.copy(
-          isDemoMode = enabled,
-          selectedFileIds = emptySet(),
-          activeQuickCleanBucket = null,
-          isScanning = true,
-          scanProgress = 0.4f,
-        )
-      }
-      delay(300)
-      val scanResult =
-        if (enabled) {
-          val (b, f) = repository.scanDemoStorage(resetDataset = true)
-          StorageRepository.ScanResult(b, f, null)
-        } else {
-          repository.scanRealStorage()
-        }
-      val timeLabel = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-      _uiState.update {
-        it.copy(
-          breakdown = scanResult.breakdown,
-          allFiles = scanResult.files,
-          connectedFolders = repository.getConnectedFolders(),
-          lastErrorMessage = if (enabled) null else scanResult.warningOrError,
-          isScanning = false,
-          scanProgress = 0f,
-          lastScanTimeLabel = "Actualizado $timeLabel",
-          statusMessage =
-            if (enabled) {
-              "Modo demo activado con archivos de ejemplo locales."
-            } else {
-              "Modo real restaurado."
-            },
-        )
-      }
-    }
   }
 
   fun setSizeFilter(filter: SizeFilter) {
@@ -280,7 +250,7 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
     val targetFiles = state.allFiles.filter { it.id in idsToDelete }
     viewModelScope.launch {
       _uiState.update { it.copy(isDeleting = true) }
-      val result = repository.deleteFiles(targetFiles, isDemoMode = state.isDemoMode)
+      val result = repository.deleteFiles(targetFiles)
 
       if (result.pendingIntentSender != null) {
         pendingSystemDeleteIds = result.pendingMediaIds
@@ -296,13 +266,7 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
         return@launch
       }
 
-      val scanResult =
-        if (state.isDemoMode) {
-          val (b, f) = repository.scanDemoStorage(resetDataset = false)
-          StorageRepository.ScanResult(b, f, null)
-        } else {
-          repository.scanRealStorage()
-        }
+      val scanResult = repository.scanRealStorage()
 
       val freedLabel = StorageRepository.formatBytes(result.deletedBytes)
       val msg =
