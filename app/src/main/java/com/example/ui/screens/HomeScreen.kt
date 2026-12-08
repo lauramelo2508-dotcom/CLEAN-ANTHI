@@ -87,7 +87,6 @@ fun HomeScreen(
   uiState: CleanAnthiUiState,
   onScanClick: () -> Unit,
   onRequestPermissionsClick: () -> Unit,
-  onOpenAppSettingsClick: () -> Unit,
   onConnectFolderClick: () -> Unit,
   onDisconnectFolder: (String) -> Unit,
   onToggleDemoMode: (Boolean) -> Unit,
@@ -172,26 +171,13 @@ fun HomeScreen(
               color = AnthiTextSecondary,
             )
             Spacer(modifier = Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              if (uiState.permissionPermanentlyBlocked) {
-                OutlinedButton(
-                  onClick = onOpenAppSettingsClick,
-                  border = BorderStroke(1.dp, AnthiRed.copy(alpha = 0.7f)),
-                  shape = RoundedCornerShape(10.dp),
-                  modifier = Modifier.testTag("open_app_settings_button"),
-                ) {
-                  Text(text = "Abrir Ajustes de la App", color = Color(0xFFFECACA))
-                }
-              } else {
-                OutlinedButton(
-                  onClick = onRequestPermissionsClick,
-                  border = BorderStroke(1.dp, AnthiRed.copy(alpha = 0.7f)),
-                  shape = RoundedCornerShape(10.dp),
-                  modifier = Modifier.testTag("retry_permissions_button"),
-                ) {
-                  Text(text = "Reintentar permiso", color = Color(0xFFFECACA))
-                }
-              }
+            OutlinedButton(
+              onClick = onRequestPermissionsClick,
+              border = BorderStroke(1.dp, AnthiRed.copy(alpha = 0.7f)),
+              shape = RoundedCornerShape(10.dp),
+              modifier = Modifier.testTag("retry_permissions_button"),
+            ) {
+              Text(text = "Reintentar permiso", color = Color(0xFFFECACA))
             }
           }
         }

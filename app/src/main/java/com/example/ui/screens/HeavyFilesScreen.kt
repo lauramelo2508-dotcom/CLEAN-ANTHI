@@ -20,8 +20,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckBox
-import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.FilterListOff
+import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
@@ -75,7 +75,7 @@ fun HeavyFilesScreen(
   onToggleSelectAll: (List<CleanableFile>) -> Unit,
   onClearSelection: () -> Unit,
   onRequestDelete: () -> Unit,
-  onConnectFolderClick: () -> Unit,
+  onScanRealClick: () -> Unit,
   onEnableDemoMode: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -195,7 +195,7 @@ fun HeavyFilesScreen(
             onSelectSizeFilter(SizeFilter.ALL_10MB)
             onSelectTypeFilter(TypeFilter.ALL)
           },
-          onConnectFolderClick = onConnectFolderClick,
+          onScanRealClick = onScanRealClick,
           onEnableDemoMode = onEnableDemoMode,
         )
       } else {
@@ -235,7 +235,7 @@ fun HeavyFilesScreen(
 private fun HeavyFilesEmptyState(
   hasAnyScannedFiles: Boolean,
   onResetFilters: () -> Unit,
-  onConnectFolderClick: () -> Unit,
+  onScanRealClick: () -> Unit,
   onEnableDemoMode: () -> Unit,
 ) {
   Column(
@@ -253,7 +253,7 @@ private fun HeavyFilesEmptyState(
     Text(
       text =
         if (hasAnyScannedFiles) "Sin archivos con este filtro"
-        else "Aún no hay carpetas conectadas",
+        else "Sin archivos pesados detectados aún",
       style = MaterialTheme.typography.titleLarge,
       color = AnthiTextPrimary,
       textAlign = TextAlign.Center,
@@ -264,7 +264,7 @@ private fun HeavyFilesEmptyState(
         if (hasAnyScannedFiles) {
           "Prueba reduciendo el límite de tamaño o seleccionando todos los tipos de archivo."
         } else {
-          "Conecta Download, DCIM o Movies para analizar archivos reales de tu dispositivo, o prueba los filtros con datos de ejemplo."
+          "Pulsa Escanear Almacenamiento Real para solicitar permisos y analizar Videos, Imágenes y Descargas del dispositivo."
         },
       style = MaterialTheme.typography.bodyMedium,
       color = AnthiTextSecondary,
@@ -282,14 +282,14 @@ private fun HeavyFilesEmptyState(
       }
     } else {
       Button(
-        onClick = onConnectFolderClick,
+        onClick = onScanRealClick,
         colors = ButtonDefaults.buttonColors(containerColor = AnthiCyan, contentColor = Color(0xFF042630)),
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag("heavy_empty_scan_button"),
       ) {
-        Icon(imageVector = Icons.Filled.CreateNewFolder, contentDescription = null)
+        Icon(imageVector = Icons.Filled.Radar, contentDescription = null)
         Spacer(modifier = Modifier.width(8.dp))
-        Text(text = stringResource(R.string.action_connect_folder))
+        Text(text = stringResource(R.string.action_scan_real))
       }
       Spacer(modifier = Modifier.height(10.dp))
       OutlinedButton(

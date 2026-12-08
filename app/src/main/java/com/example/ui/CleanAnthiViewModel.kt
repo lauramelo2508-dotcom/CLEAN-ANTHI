@@ -43,14 +43,16 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
 
   fun onPermissionsResult(results: Map<String, Boolean>, canShowRationale: Boolean) {
     val granted = results.values.any { it } || repository.hasMediaPermissions()
+    val deniedNames =
+      results.filterValues { !it }.keys.joinToString(", ") { it.substringAfterLast('.') }
     val permanentlyBlocked = !granted && results.isNotEmpty() && !canShowRationale
     val reasonMsg =
       when {
         granted -> null
         permanentlyBlocked ->
-          "Android bloqueó el diálogo de permisos tras rechazarlo. Abre Ajustes de la app para permitir Fotos, Videos y Audio."
+          "Permiso bloqueado por Android ($deniedNames). Toca 'Reintentar permiso' para solicitarlo de nuevo o conecta una carpeta abajo."
         else ->
-          "Permiso denegado: no se otorgó acceso a medios/archivos. Toca Reintentar para volver a ver el diálogo del sistema."
+          "Permiso denegado ($deniedNames): no se puede leer Videos, Imágenes ni Descargas. Toca 'Reintentar permiso'."
       }
     _uiState.update {
       it.copy(

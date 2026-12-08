@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AndroidColor
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -180,7 +179,7 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
               HomeScreen(
                 uiState = uiState,
                 onScanClick = {
-                  if (!uiState.isDemoMode && !viewModel.hasMediaPermissions() && !uiState.permissionPermanentlyBlocked) {
+                  if (!uiState.isDemoMode && !viewModel.hasMediaPermissions()) {
                     permissionsLauncher.launch(viewModel.requiredStoragePermissions())
                   } else {
                     viewModel.refreshStorage(animate = true)
@@ -189,7 +188,6 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
                 onRequestPermissionsClick = {
                   permissionsLauncher.launch(viewModel.requiredStoragePermissions())
                 },
-                onOpenAppSettingsClick = { openAppDetailsSettings(context) },
                 onConnectFolderClick = { folderPickerLauncher.launch(null) },
                 onDisconnectFolder = viewModel::disconnectFolder,
                 onToggleDemoMode = viewModel::setDemoMode,
@@ -206,8 +204,20 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
                 onToggleFile = viewModel::toggleFileSelection,
                 onToggleSelectAll = viewModel::toggleSelectAll,
                 onClearSelection = viewModel::clearSelection,
-                onRequestDelete = viewModel::requestDeleteSelected,
-                onConnectFolderClick = { folderPickerLauncher.launch(null) },
+                onRequestDelete = {
+                  if (!uiState.isDemoMode && !viewModel.hasMediaPermissions()) {
+                    permissionsLauncher.launch(viewModel.requiredStoragePermissions())
+                  } else {
+                    viewModel.requestDeleteSelected()
+                  }
+                },
+                onScanRealClick = {
+                  if (!uiState.isDemoMode && !viewModel.hasMediaPermissions()) {
+                    permissionsLauncher.launch(viewModel.requiredStoragePermissions())
+                  } else {
+                    viewModel.refreshStorage(animate = true)
+                  }
+                },
                 onEnableDemoMode = { viewModel.setDemoMode(true) },
               )
             AppTab.QUICK_CLEAN ->
@@ -221,7 +231,13 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
                 onToggleSelectAll = viewModel::toggleSelectAll,
                 onSelectSuggestedCopies = viewModel::selectSuggestedCopies,
                 onClearSelection = viewModel::clearSelection,
-                onRequestDelete = viewModel::requestDeleteSelected,
+                onRequestDelete = {
+                  if (!uiState.isDemoMode && !viewModel.hasMediaPermissions()) {
+                    permissionsLauncher.launch(viewModel.requiredStoragePermissions())
+                  } else {
+                    viewModel.requestDeleteSelected()
+                  }
+                },
                 onOpenSystemAppManager = { openSystemStorageSettings(context) },
               )
           }
@@ -260,17 +276,6 @@ private fun openSystemStorageSettings(context: Context) {
       context.startActivity(intent)
       return
     }
-  }
-}
-
-private fun openAppDetailsSettings(context: Context) {
-  val intent =
-    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-      data = Uri.fromParts("package", context.packageName, null)
-      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-  if (intent.resolveActivity(context.packageManager) != null) {
-    context.startActivity(intent)
   }
 }
 

@@ -66,14 +66,17 @@ class StorageRepository(private val context: Context) {
 
   fun hasMediaPermissions(): Boolean {
     val perms =
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        listOf(
-          Manifest.permission.READ_MEDIA_IMAGES,
-          Manifest.permission.READ_MEDIA_VIDEO,
-          Manifest.permission.READ_MEDIA_AUDIO,
-        )
-      } else {
-        listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+      buildList {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          add(Manifest.permission.READ_MEDIA_IMAGES)
+          add(Manifest.permission.READ_MEDIA_VIDEO)
+          add(Manifest.permission.READ_MEDIA_AUDIO)
+        } else {
+          add(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+          add(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        }
       }
     return perms.any {
       ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
