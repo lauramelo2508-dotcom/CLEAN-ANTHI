@@ -155,40 +155,55 @@ class StorageRepository(private val context: Context) {
     }
   }
 
-  suspend fun scanRealStorage(): Pair<StorageBreakdown, List<CleanableFile>> =
+  data class ScanResult(
+    val breakdown: StorageBreakdown,
+    val files: List<CleanableFile>,
+    val warningOrError: String? = null,
+  )
+
+  suspend fun scanRealStorage(): ScanResult =
     withContext(Dispatchers.IO) {
       val capacity = readRealDeviceCapacity()
       val scannedFiles = mutableListOf<CleanableFile>()
+      val scanErrors = mutableListOf<String>()
 
-      // 1. Scan MediaStore real device media (Videos, Images/Screenshots, Downloads/Documents)
+      // 1. Scan MediaStore real device media (Videos, Images/Screenshots, Audio, Downloads/Documents)
       if (hasMediaPermissions()) {
         scanMediaStoreCollection(
           uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
           forcedCategory = FileCategory.VIDEO,
           defaultFolder = "Movies",
+          sourceLabel = "Videos",
           sink = scannedFiles,
+          errors = scanErrors,
         )
         scanMediaStoreCollection(
           uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
           forcedCategory = FileCategory.IMAGE,
           defaultFolder = "Pictures",
+          sourceLabel = "Imágenes",
           sink = scannedFiles,
+          errors = scanErrors,
         )
         scanMediaStoreCollection(
           uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
           forcedCategory = FileCategory.OTHER,
           defaultFolder = "Music",
+          sourceLabel = "Audio",
           sink = scannedFiles,
+          errors = scanErrors,
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
           scanMediaStoreCollection(
             uri = MediaStore.Downloads.EXTERNAL_CONTENT_URI,
             forcedCategory = FileCategory.DOCUMENT_ARCHIVE,
             defaultFolder = "Download",
+            sourceLabel = "Descargas",
             sink = scannedFiles,
+            errors = scanErrors,
           )
         }
-        scanMediaStoreFilesDocs(scannedFiles)
+        scanMediaStoreFilesDocs(scannedFiles, scanErrors)
       }
 
       // 2. Scan public Download & Documents directories when directly readable
@@ -217,7 +232,18 @@ class StorageRepository(private val context: Context) {
         scannedFiles.distinctBy { "${it.name.lowercase(Locale.ROOT)}::${it.sizeBytes}::${it.folderPath.lowercase(Locale.ROOT)}" }
       val annotatedFiles = annotateDuplicates(deduplicated)
       val breakdown = buildBreakdown(capacity = capacity, files = annotatedFiles, isDemo = false)
-      breakdown to annotatedFiles.sortedByDescending { it.sizeBytes }
+      val diagnostic =
+        when {
+          scanErrors.isNotEmpty() -> scanErrors.joinToString(" | ")
+          hasMediaPermissions() && annotatedFiles.isEmpty() ->
+            "Permiso concedido, pero Android reportó 0 archivos en MediaStore/Descargas en este dispositivo."
+          else -> null
+        }
+      ScanResult(
+        breakdown = breakdown,
+        files = annotatedFiles.sortedByDescending { it.sizeBytes },
+        warningOrError = diagnostic,
+      )
     }
 
   suspend fun scanDemoStorage(resetDataset: Boolean): Pair<StorageBreakdown, List<CleanableFile>> =
@@ -248,6 +274,7 @@ class StorageRepository(private val context: Context) {
     val failedCount: Int,
     val pendingIntentSender: IntentSender? = null,
     val pendingMediaIds: Set<String> = emptySet(),
+    val errorMessage: String? = null,
   )
 
   suspend fun deleteFiles(
@@ -349,6 +376,12 @@ class StorageRepository(private val context: Context) {
         failedCount = failedCount,
         pendingIntentSender = pendingSender,
         pendingMediaIds = pendingIds,
+        errorMessage =
+          if (failedCount > 0 && pendingSender == null) {
+            "$failedCount archivo(s) protegidos por el sistema Android no pudieron eliminarse."
+          } else {
+            null
+          },
       )
     }
 
@@ -459,7 +492,9 @@ class StorageRepository(private val context: Context) {
     uri: Uri,
     forcedCategory: FileCategory?,
     defaultFolder: String,
+    sourceLabel: String,
     sink: MutableList<CleanableFile>,
+    errors: MutableList<String>,
   ) {
     if (sink.size >= 2000) return
     val relativeCol =
@@ -526,14 +561,17 @@ class StorageRepository(private val context: Context) {
           )
         )
       }
-    } catch (_: Throwable) {
-      // Ignore if collection is restricted on this Android API level
+    } catch (t: Throwable) {
+      errors.add("$sourceLabel: ${t.javaClass.simpleName}: ${t.localizedMessage ?: "error de lectura"}")
     } finally {
       cursor?.close()
     }
   }
 
-  private fun scanMediaStoreFilesDocs(sink: MutableList<CleanableFile>) {
+  private fun scanMediaStoreFilesDocs(
+    sink: MutableList<CleanableFile>,
+    errors: MutableList<String>,
+  ) {
     if (sink.size >= 2000) return
     val filesUri = MediaStore.Files.getContentUri("external")
     val relativeCol =
@@ -602,8 +640,8 @@ class StorageRepository(private val context: Context) {
           )
         )
       }
-    } catch (_: Throwable) {
-      // Ignore gracefully
+    } catch (t: Throwable) {
+      errors.add("Documentos: ${t.javaClass.simpleName}: ${t.localizedMessage ?: "error de lectura"}")
     } finally {
       cursor?.close()
     }
