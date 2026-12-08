@@ -270,6 +270,9 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
 
   CleaningSweepOverlay(
     visible = uiState.isDeleting && uiState.pendingMediaDeleteSender == null,
+    progress = uiState.deleteProgress,
+    processedCount = uiState.deleteProcessedCount,
+    totalCount = uiState.deleteTotalCount,
   )
 }
 

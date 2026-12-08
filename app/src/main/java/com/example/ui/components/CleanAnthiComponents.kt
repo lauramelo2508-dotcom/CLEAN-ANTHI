@@ -1,9 +1,11 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -12,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,7 +29,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -36,7 +38,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Android
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Description
@@ -58,7 +59,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -72,11 +72,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -85,10 +89,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import com.example.R
 import com.example.data.StorageRepository
 import com.example.model.AppTab
@@ -602,6 +608,9 @@ fun ConfirmPermanentDeleteDialog(
 @Composable
 fun CleaningSweepOverlay(
   visible: Boolean,
+  progress: Float,
+  processedCount: Int,
+  totalCount: Int,
   modifier: Modifier = Modifier,
 ) {
   AnimatedVisibility(
@@ -610,89 +619,162 @@ fun CleaningSweepOverlay(
     exit = fadeOut(animationSpec = tween(220)),
     modifier = modifier.fillMaxSize(),
   ) {
-    val transition = rememberInfiniteTransition(label = "broom_sweep_transition")
-    val sweepX by
-      transition.animateFloat(
-        initialValue = -30f,
-        targetValue = 30f,
-        animationSpec =
-          infiniteRepeatable(
-            animation = tween(durationMillis = 480, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-          ),
-        label = "broom_x",
+    val animatedProgress by
+      animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "clean_progress_value",
       )
-    val broomTilt by
+    val percent = (animatedProgress * 100f).roundToInt().coerceIn(0, 100)
+
+    val transition = rememberInfiniteTransition(label = "emblem_sweep_transition")
+    val sweepPhase by
       transition.animateFloat(
-        initialValue = -22f,
-        targetValue = 22f,
-        animationSpec =
-          infiniteRepeatable(
-            animation = tween(durationMillis = 480, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-          ),
-        label = "broom_tilt",
-      )
-    val sparkleAlpha by
-      transition.animateFloat(
-        initialValue = 0.35f,
+        initialValue = -1f,
         targetValue = 1f,
         animationSpec =
           infiniteRepeatable(
-            animation = tween(durationMillis = 360),
+            animation = tween(durationMillis = 680, easing = EaseInOutSine),
             repeatMode = RepeatMode.Reverse,
           ),
-        label = "sparkle_alpha",
+        label = "emblem_sweep_phase",
+      )
+    val sheenOffset by
+      transition.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.35f,
+        animationSpec =
+          infiniteRepeatable(
+            animation = tween(durationMillis = 1150, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart,
+          ),
+        label = "emblem_sheen_offset",
       )
 
     Box(
       modifier =
         Modifier.fillMaxSize()
-          .background(AnthiBackground.copy(alpha = 0.82f))
+          .background(AnthiBackground.copy(alpha = 0.86f))
           .clickable(enabled = false, onClick = {})
           .testTag("cleaning_sweep_overlay"),
       contentAlignment = Alignment.Center,
     ) {
       Surface(
         color = AnthiSurfaceElevated,
-        shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, AnthiEmerald.copy(alpha = 0.55f)),
-        shadowElevation = 14.dp,
+        shape = RoundedCornerShape(26.dp),
+        border = BorderStroke(1.dp, AnthiCyan.copy(alpha = 0.45f)),
+        shadowElevation = 16.dp,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp),
       ) {
         Column(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 26.dp),
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {
           Box(
-            modifier =
-              Modifier.size(96.dp)
-                .clip(CircleShape)
-                .background(AnthiEmeraldDim.copy(alpha = 0.45f))
-                .border(1.5.dp, AnthiCyan.copy(alpha = 0.55f), CircleShape),
+            modifier = Modifier.size(164.dp),
             contentAlignment = Alignment.Center,
           ) {
-            Icon(
-              imageVector = Icons.Filled.AutoAwesome,
-              contentDescription = null,
-              tint = AnthiCyan,
+            // Vector circular progress ring wrapping the Clean ANTHI emblem
+            Canvas(modifier = Modifier.fillMaxSize()) {
+              val strokePx = 10.dp.toPx()
+              val arcDiameter = size.minDimension - strokePx
+              val arcTopLeft = Offset(strokePx / 2f, strokePx / 2f)
+              val arcSize = Size(arcDiameter, arcDiameter)
+
+              drawArc(
+                color = AnthiSurface,
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round),
+              )
+
+              val sweepDeg = 360f * animatedProgress
+              if (sweepDeg > 0.5f) {
+                drawArc(
+                  brush =
+                    Brush.sweepGradient(
+                      colors = listOf(AnthiEmerald, AnthiCyan, AnthiEmerald),
+                    ),
+                  startAngle = -90f,
+                  sweepAngle = sweepDeg,
+                  useCenter = false,
+                  topLeft = arcTopLeft,
+                  size = arcSize,
+                  style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                )
+
+                val tipRad = (-90f + sweepDeg) * (PI / 180.0)
+                val radius = arcDiameter / 2f
+                val cx = size.width / 2f + (radius * cos(tipRad)).toFloat()
+                val cy = size.height / 2f + (radius * sin(tipRad)).toFloat()
+                drawCircle(
+                  color = Color.White.copy(alpha = 0.9f),
+                  radius = strokePx * 0.38f,
+                  center = Offset(cx, cy),
+                )
+              }
+            }
+
+            // Clean ANTHI shield + broom emblem with natural sweeping motion
+            Box(
               modifier =
-                Modifier.size(20.dp)
-                  .offset { IntOffset((-sweepX * 0.8f).roundToInt(), -22) }
-                  .alpha(sparkleAlpha),
-            )
-            Icon(
-              imageVector = Icons.Filled.CleaningServices,
-              contentDescription = "Limpiando almacenamiento",
-              tint = AnthiEmerald,
-              modifier =
-                Modifier.size(46.dp)
-                  .offset { IntOffset(sweepX.roundToInt(), 4) }
-                  .rotate(broomTilt),
-            )
+                Modifier.size(130.dp)
+                  .clip(CircleShape)
+                  .background(Color(0xFF091221))
+                  .border(1.dp, AnthiEmerald.copy(alpha = 0.35f), CircleShape),
+              contentAlignment = Alignment.Center,
+            ) {
+              Image(
+                painter = painterResource(id = R.drawable.ic_launcher_logo),
+                contentDescription = stringResource(R.string.app_name),
+                contentScale = ContentScale.Crop,
+                modifier =
+                  Modifier.fillMaxSize()
+                    .graphicsLayer {
+                      scaleX = 1.16f + (1f - kotlin.math.abs(sweepPhase)) * 0.03f
+                      scaleY = 1.16f + (1f - kotlin.math.abs(sweepPhase)) * 0.03f
+                      translationX = sweepPhase * 7.dp.toPx()
+                      translationY = 6.dp.toPx() - kotlin.math.abs(sweepPhase) * 2.dp.toPx()
+                      rotationZ = sweepPhase * 7.5f
+                    },
+              )
+
+              // Soft luminous sweep gleam gliding across the shield broom
+              Canvas(modifier = Modifier.fillMaxSize()) {
+                val bandWidth = size.width * 0.38f
+                val startX = sheenOffset * size.width - bandWidth
+                drawRect(
+                  brush =
+                    Brush.linearGradient(
+                      colors =
+                        listOf(
+                          Color.Transparent,
+                          AnthiCyan.copy(alpha = 0.18f),
+                          Color.Transparent,
+                        ),
+                      start = Offset(startX, 0f),
+                      end = Offset(startX + bandWidth, size.height),
+                    ),
+                )
+              }
+            }
           }
 
           Spacer(modifier = Modifier.height(18.dp))
+
+          Text(
+            text = "$percent%",
+            fontFamily = JetBrainsMono,
+            fontWeight = FontWeight.Bold,
+            fontSize = 32.sp,
+            color = AnthiEmerald,
+            modifier = Modifier.testTag("cleaning_percent_text"),
+          )
+
+          Spacer(modifier = Modifier.height(4.dp))
 
           Text(
             text = "Barriendo y liberando espacio…",
@@ -702,16 +784,16 @@ fun CleaningSweepOverlay(
           )
           Spacer(modifier = Modifier.height(6.dp))
           Text(
-            text = "Eliminando archivos y actualizando los contadores reales del dispositivo.",
-            style = MaterialTheme.typography.bodyMedium,
+            text =
+              if (totalCount > 0) {
+                "$processedCount de $totalCount archivo(s) procesados"
+              } else {
+                "Actualizando contadores reales del dispositivo…"
+              },
+            fontFamily = JetBrainsMono,
+            fontSize = 12.sp,
             color = AnthiTextSecondary,
             textAlign = TextAlign.Center,
-          )
-          Spacer(modifier = Modifier.height(16.dp))
-          LinearProgressIndicator(
-            color = AnthiEmerald,
-            trackColor = AnthiSurface,
-            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
           )
         }
       }

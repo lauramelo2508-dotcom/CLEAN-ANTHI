@@ -34,9 +34,15 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
 class StorageRepository(private val context: Context) {
+
+  @Volatile
+  private var lastKnownCapacity: DeviceCapacity? = null
 
   data class DeviceCapacity(
     val totalBytes: Long,
@@ -189,7 +195,12 @@ class StorageRepository(private val context: Context) {
       totalBytes = total,
       freeBytes = free.coerceIn(0L, total),
       usedBytes = (total - free).coerceAtLeast(0L),
-    )
+    ).also { lastKnownCapacity = it }
+  }
+
+  private fun cacheCapacity(cap: DeviceCapacity): DeviceCapacity {
+    lastKnownCapacity = cap
+    return cap
   }
 
   fun getConnectedFolders(): List<ConnectedFolder> {
@@ -250,7 +261,7 @@ class StorageRepository(private val context: Context) {
 
   suspend fun scanRealStorage(): ScanResult =
     withContext(Dispatchers.IO) {
-      val capacity = readRealDeviceCapacity()
+      val capacity = cacheCapacity(readRealDeviceCapacity())
       val scannedFiles = mutableListOf<CleanableFile>()
       val scanErrors = mutableListOf<String>()
 
@@ -387,6 +398,159 @@ class StorageRepository(private val context: Context) {
       )
     }
 
+  data class BatchDeleteOutcome(
+    val deletedIds: Set<String>,
+    val deletedBytes: Long,
+    val failedCount: Int,
+    val fallbackMediaItems: List<CleanableFile> = emptyList(),
+    val firstRecoverableSender: IntentSender? = null,
+    val errorMessage: String? = null,
+  )
+
+  data class GroupedMediaDeleteRequest(
+    val intentSender: IntentSender?,
+    val batchFiles: List<CleanableFile>,
+    val remainingFiles: List<CleanableFile>,
+    val errorMessage: String? = null,
+  )
+
+  fun isMediaStoreBatchCapableUri(contentUri: String?): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || contentUri.isNullOrBlank()) return false
+    val uri = Uri.parse(contentUri)
+    if (DocumentsContract.isDocumentUri(context, uri)) return false
+    val lower = contentUri.lowercase(Locale.ROOT)
+    return uri.authority == MediaStore.AUTHORITY &&
+      (lower.contains("/images/") || lower.contains("/video/") || lower.contains("/audio/"))
+  }
+
+  suspend fun deleteDirectBatch(filesBatch: List<CleanableFile>): BatchDeleteOutcome =
+    withContext(Dispatchers.IO) {
+      val deletedIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+      val fallbackMedia = java.util.Collections.synchronizedList(mutableListOf<CleanableFile>())
+      val deletedBytes = java.util.concurrent.atomic.AtomicLong(0L)
+      val failedCount = java.util.concurrent.atomic.AtomicInteger(0)
+      var firstRecoverableSender: IntentSender? = null
+      val senderLock = Any()
+
+      coroutineScope {
+        filesBatch
+          .chunked(8)
+          .forEach { miniGroup ->
+            miniGroup
+              .map { item ->
+                async {
+                  if (item.contentUri != null) {
+                    val uri = Uri.parse(item.contentUri)
+                    if (DocumentsContract.isDocumentUri(context, uri)) {
+                      val ok =
+                        try {
+                          DocumentsContract.deleteDocument(context.contentResolver, uri)
+                        } catch (_: Throwable) {
+                          false
+                        }
+                      if (ok) {
+                        deletedIds.add(item.id)
+                        deletedBytes.addAndGet(item.sizeBytes)
+                      } else {
+                        failedCount.incrementAndGet()
+                      }
+                    } else {
+                      try {
+                        val rows = context.contentResolver.delete(uri, null, null)
+                        if (rows > 0) {
+                          deletedIds.add(item.id)
+                          deletedBytes.addAndGet(item.sizeBytes)
+                        } else {
+                          fallbackMedia.add(item)
+                        }
+                      } catch (sec: SecurityException) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && sec is RecoverableSecurityException) {
+                          synchronized(senderLock) {
+                            if (firstRecoverableSender == null) {
+                              firstRecoverableSender = sec.userAction.actionIntent.intentSender
+                            }
+                          }
+                          fallbackMedia.add(item)
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                          fallbackMedia.add(item)
+                        } else {
+                          failedCount.incrementAndGet()
+                        }
+                      } catch (_: Throwable) {
+                        failedCount.incrementAndGet()
+                      }
+                    }
+                  } else {
+                    val ok =
+                      try {
+                        File(item.id).delete()
+                      } catch (_: Throwable) {
+                        false
+                      }
+                    if (ok) {
+                      deletedIds.add(item.id)
+                      deletedBytes.addAndGet(item.sizeBytes)
+                    } else {
+                      failedCount.incrementAndGet()
+                    }
+                  }
+                }
+              }
+              .awaitAll()
+          }
+      }
+
+      BatchDeleteOutcome(
+        deletedIds = deletedIds.toSet(),
+        deletedBytes = deletedBytes.get(),
+        failedCount = failedCount.get(),
+        fallbackMediaItems = fallbackMedia.toList(),
+        firstRecoverableSender = firstRecoverableSender,
+      )
+    }
+
+  fun createGroupedMediaDeleteRequest(files: List<CleanableFile>): GroupedMediaDeleteRequest {
+    if (files.isEmpty()) {
+      return GroupedMediaDeleteRequest(null, emptyList(), emptyList())
+    }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+      return GroupedMediaDeleteRequest(
+        intentSender = null,
+        batchFiles = emptyList(),
+        remainingFiles = emptyList(),
+        errorMessage = "${files.size} archivo(s) protegidos por el sistema Android.",
+      )
+    }
+
+    var chunkSize = files.size.coerceAtMost(500)
+    while (chunkSize >= 1) {
+      val batch = files.take(chunkSize)
+      val uris = batch.mapNotNull { it.contentUri?.let(Uri::parse) }
+      if (uris.isEmpty()) {
+        return GroupedMediaDeleteRequest(null, emptyList(), files.drop(chunkSize))
+      }
+      try {
+        val sender = MediaStore.createDeleteRequest(context.contentResolver, uris).intentSender
+        return GroupedMediaDeleteRequest(
+          intentSender = sender,
+          batchFiles = batch,
+          remainingFiles = files.drop(batch.size),
+        )
+      } catch (t: Throwable) {
+        if (chunkSize == 1) {
+          return GroupedMediaDeleteRequest(
+            intentSender = null,
+            batchFiles = emptyList(),
+            remainingFiles = files.drop(1),
+            errorMessage = "Android rechazó la solicitud agrupada: ${t.localizedMessage ?: t.javaClass.simpleName}",
+          )
+        }
+        chunkSize = (chunkSize / 2).coerceAtLeast(1)
+      }
+    }
+    return GroupedMediaDeleteRequest(null, emptyList(), emptyList())
+  }
+
   data class DeleteResult(
     val deletedIds: Set<String>,
     val deletedBytes: Long,
@@ -398,90 +562,28 @@ class StorageRepository(private val context: Context) {
 
   suspend fun deleteFiles(filesToDelete: List<CleanableFile>): DeleteResult =
     withContext(Dispatchers.IO) {
-
-      val deletedIds = mutableSetOf<String>()
-      var deletedBytes = 0L
-      var failedCount = 0
-      val mediaUrisNeedingSystemConsent = mutableListOf<Pair<String, Uri>>()
-      var firstRecoverableSender: IntentSender? = null
-
-      for (item in filesToDelete) {
-        if (item.contentUri != null) {
-          val uri = Uri.parse(item.contentUri)
-          if (DocumentsContract.isDocumentUri(context, uri)) {
-            val ok =
-              try {
-                DocumentsContract.deleteDocument(context.contentResolver, uri)
-              } catch (_: Throwable) {
-                false
-              }
-            if (ok) {
-              deletedIds.add(item.id)
-              deletedBytes += item.sizeBytes
-            } else {
-              failedCount++
-            }
-          } else {
-            try {
-              val rows = context.contentResolver.delete(uri, null, null)
-              if (rows > 0) {
-                deletedIds.add(item.id)
-                deletedBytes += item.sizeBytes
-              } else {
-                mediaUrisNeedingSystemConsent.add(item.id to uri)
-              }
-            } catch (sec: SecurityException) {
-              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && sec is RecoverableSecurityException) {
-                if (firstRecoverableSender == null) {
-                  firstRecoverableSender = sec.userAction.actionIntent.intentSender
-                }
-                mediaUrisNeedingSystemConsent.add(item.id to uri)
-              } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                mediaUrisNeedingSystemConsent.add(item.id to uri)
-              } else {
-                failedCount++
-              }
-            } catch (_: Throwable) {
-              failedCount++
-            }
-          }
-        } else {
-          val ok =
-            try {
-              File(item.id).delete()
-            } catch (_: Throwable) {
-              false
-            }
-          if (ok) {
-            deletedIds.add(item.id)
-            deletedBytes += item.sizeBytes
-          } else {
-            failedCount++
-          }
-        }
-      }
-
-      var pendingSender: IntentSender? = firstRecoverableSender
+      val outcome = deleteDirectBatch(filesToDelete)
+      var pendingSender: IntentSender? = outcome.firstRecoverableSender
       var pendingIds: Set<String> = emptySet()
-      if (mediaUrisNeedingSystemConsent.isNotEmpty()) {
+      var failedCount = outcome.failedCount
+      if (outcome.fallbackMediaItems.isNotEmpty()) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-          try {
-            val uris = mediaUrisNeedingSystemConsent.map { it.second }
-            pendingSender = MediaStore.createDeleteRequest(context.contentResolver, uris).intentSender
-            pendingIds = mediaUrisNeedingSystemConsent.map { it.first }.toSet()
-          } catch (_: Throwable) {
-            failedCount += mediaUrisNeedingSystemConsent.size
+          val grouped = createGroupedMediaDeleteRequest(outcome.fallbackMediaItems)
+          pendingSender = grouped.intentSender
+          pendingIds = grouped.batchFiles.map { it.id }.toSet()
+          if (pendingSender == null) {
+            failedCount += outcome.fallbackMediaItems.size
           }
         } else if (pendingSender != null) {
-          pendingIds = setOf(mediaUrisNeedingSystemConsent.first().first)
+          pendingIds = setOf(outcome.fallbackMediaItems.first().id)
         } else {
-          failedCount += mediaUrisNeedingSystemConsent.size
+          failedCount += outcome.fallbackMediaItems.size
         }
       }
 
       DeleteResult(
-        deletedIds = deletedIds,
-        deletedBytes = deletedBytes,
+        deletedIds = outcome.deletedIds,
+        deletedBytes = outcome.deletedBytes,
         failedCount = failedCount,
         pendingIntentSender = pendingSender,
         pendingMediaIds = pendingIds,
@@ -922,8 +1024,14 @@ class StorageRepository(private val context: Context) {
     }
   }
 
-  fun recalculateBreakdown(files: List<CleanableFile>): StorageBreakdown {
-    return buildBreakdown(readRealDeviceCapacity(), files)
+  fun recalculateBreakdown(files: List<CleanableFile>, useCachedCapacity: Boolean = true): StorageBreakdown {
+    val capacity =
+      if (useCachedCapacity) {
+        lastKnownCapacity ?: cacheCapacity(readRealDeviceCapacity())
+      } else {
+        cacheCapacity(readRealDeviceCapacity())
+      }
+    return buildBreakdown(capacity, files)
   }
 
   private fun buildBreakdown(
