@@ -1,0 +1,25 @@
+<resources>
+    <string name="app_name">Clean ANTHI</string>
+    <string name="app_subtitle">Liberar Espacio Real</string>
+    <string name="app_version_badge">v1.0 • Sin suscripciones</string>
+
+    <string name="nav_home">Inicio</string>
+    <string name="nav_heavy_files">Archivos Pesados</string>
+    <string name="nav_quick_clean">Limpieza Rápida</string>
+
+    <string name="action_scan_real">Escanear Almacenamiento Real</string>
+    <string name="action_scanning">Escaneando almacenamiento…</string>
+    <string name="action_connect_folder">Conectar Carpeta (SAF)</string>
+    <string name="action_load_demo">Probar con datos de ejemplo</string>
+    <string name="action_exit_demo">Volver a modo real</string>
+    <string name="action_select_all">Seleccionar todo</string>
+    <string name="action_deselect_all">Deseleccionar</string>
+    <string name="action_open_system_apps">Abrir Gestor de Apps del Sistema</string>
+
+    <string name="transparency_title">Transparencia ANTHI</string>
+    <string name="transparency_body">Esta app libera espacio real eliminando archivos grandes, duplicados y descargas que tú elijas, sin afectar tus apps ni cobrar suscripciones.</string>
+
+    <string name="delete_confirm_title">Confirmar eliminación permanente</string>
+    <string name="delete_cancel">Cancelar</string>
+    <string name="delete_confirm_action">Eliminar ahora</string>
+</resources>

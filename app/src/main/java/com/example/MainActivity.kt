@@ -1,0 +1,217 @@
+package com.example
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color as AndroidColor
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.StorageRepository
+import com.example.model.AppTab
+import com.example.model.QuickCleanBucket
+import com.example.model.SizeFilter
+import com.example.ui.CleanAnthiViewModel
+import com.example.ui.components.CleanAnthiBottomBar
+import com.example.ui.components.CleanAnthiHeader
+import com.example.ui.components.ConfirmPermanentDeleteDialog
+import com.example.ui.screens.HeavyFilesScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.QuickCleanScreen
+import com.example.ui.theme.AnthiBackground
+import com.example.ui.theme.AnthiEmerald
+import com.example.ui.theme.AnthiSurfaceElevated
+import com.example.ui.theme.AnthiTextPrimary
+import com.example.ui.theme.CleanAnthiTheme
+
+class MainActivity : ComponentActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    enableEdgeToEdge(
+      statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+      navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+    )
+    setContent {
+      CleanAnthiTheme {
+        CleanAnthiApp()
+      }
+    }
+  }
+}
+
+@Composable
+fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
+  val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val context = LocalContext.current
+  val snackbarHostState = remember { SnackbarHostState() }
+
+  val folderPickerLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.OpenDocumentTree(),
+      onResult = { uri -> viewModel.onFolderTreeGranted(uri) },
+    )
+
+  LaunchedEffect(uiState.statusMessage) {
+    val msg = uiState.statusMessage
+    if (!msg.isNullOrBlank()) {
+      snackbarHostState.showSnackbar(msg)
+      viewModel.dismissStatusMessage()
+    }
+  }
+
+  val heavyFiles = remember(uiState.allFiles, uiState.sizeFilter, uiState.typeFilter) {
+    viewModel.filteredHeavyFiles(uiState)
+  }
+
+  val heavyBadgeCount = remember(uiState.allFiles) {
+    uiState.allFiles.count { it.sizeBytes >= SizeFilter.ALL_10MB.minBytes }
+  }
+
+  val quickBadgeCount = remember(uiState.allFiles) {
+    val screenshots =
+      StorageRepository.filterQuickCleanBucket(uiState.allFiles, QuickCleanBucket.OLD_SCREENSHOTS)
+    val downloads =
+      StorageRepository.filterQuickCleanBucket(uiState.allFiles, QuickCleanBucket.DOWNLOADS_CLUTTER)
+    val duplicates =
+      StorageRepository.filterQuickCleanBucket(uiState.allFiles, QuickCleanBucket.POSSIBLE_DUPLICATES)
+    (screenshots + downloads + duplicates).distinctBy { it.id }.size
+  }
+
+  Scaffold(
+    modifier = Modifier.fillMaxSize().background(AnthiBackground),
+    containerColor = AnthiBackground,
+    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+    topBar = {
+      CleanAnthiHeader(
+        isDemoMode = uiState.isDemoMode,
+        onExitDemo = { viewModel.setDemoMode(false) },
+      )
+    },
+    bottomBar = {
+      CleanAnthiBottomBar(
+        currentTab = uiState.currentTab,
+        heavyBadgeCount = heavyBadgeCount,
+        quickBadgeCount = quickBadgeCount,
+        onSelectTab = viewModel::setTab,
+      )
+    },
+    snackbarHost = {
+      SnackbarHost(hostState = snackbarHostState) { data ->
+        Snackbar(
+          snackbarData = data,
+          containerColor = AnthiSurfaceElevated,
+          contentColor = AnthiTextPrimary,
+          actionColor = AnthiEmerald,
+        )
+      }
+    },
+  ) { innerPadding ->
+    Box(
+      modifier = Modifier.fillMaxSize().padding(innerPadding).background(AnthiBackground),
+      contentAlignment = Alignment.TopCenter,
+    ) {
+      Box(modifier = Modifier.fillMaxSize().widthIn(max = 720.dp)) {
+        Crossfade(targetState = uiState.currentTab, label = "tab_crossfade") { tab ->
+          when (tab) {
+            AppTab.HOME ->
+              HomeScreen(
+                uiState = uiState,
+                onScanClick = { viewModel.refreshStorage(animate = true) },
+                onConnectFolderClick = { folderPickerLauncher.launch(null) },
+                onDisconnectFolder = viewModel::disconnectFolder,
+                onToggleDemoMode = viewModel::setDemoMode,
+              )
+            AppTab.HEAVY_FILES ->
+              HeavyFilesScreen(
+                filteredFiles = heavyFiles,
+                totalScannedCount = uiState.allFiles.size,
+                selectedFileIds = uiState.selectedFileIds,
+                sizeFilter = uiState.sizeFilter,
+                typeFilter = uiState.typeFilter,
+                onSelectSizeFilter = viewModel::setSizeFilter,
+                onSelectTypeFilter = viewModel::setTypeFilter,
+                onToggleFile = viewModel::toggleFileSelection,
+                onToggleSelectAll = viewModel::toggleSelectAll,
+                onClearSelection = viewModel::clearSelection,
+                onRequestDelete = viewModel::requestDeleteSelected,
+                onConnectFolderClick = { folderPickerLauncher.launch(null) },
+                onEnableDemoMode = { viewModel.setDemoMode(true) },
+              )
+            AppTab.QUICK_CLEAN ->
+              QuickCleanScreen(
+                allFiles = uiState.allFiles,
+                activeBucket = uiState.activeQuickCleanBucket,
+                selectedFileIds = uiState.selectedFileIds,
+                onOpenBucket = viewModel::openQuickCleanBucket,
+                onCloseBucket = viewModel::closeQuickCleanBucket,
+                onToggleFile = viewModel::toggleFileSelection,
+                onToggleSelectAll = viewModel::toggleSelectAll,
+                onSelectSuggestedCopies = viewModel::selectSuggestedCopies,
+                onClearSelection = viewModel::clearSelection,
+                onRequestDelete = viewModel::requestDeleteSelected,
+                onOpenSystemAppManager = { openSystemStorageSettings(context) },
+              )
+          }
+        }
+      }
+    }
+  }
+
+  if (uiState.pendingDeleteIds.isNotEmpty()) {
+    val pendingFiles = uiState.allFiles.filter { it.id in uiState.pendingDeleteIds }
+    ConfirmPermanentDeleteDialog(
+      count = pendingFiles.size,
+      totalBytes = pendingFiles.sumOf { it.sizeBytes },
+      isDeleting = uiState.isDeleting,
+      isDemoMode = uiState.isDemoMode,
+      onConfirm = viewModel::confirmDelete,
+      onDismiss = viewModel::cancelDelete,
+    )
+  }
+}
+
+private fun openSystemStorageSettings(context: Context) {
+  val candidates =
+    buildList {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        add(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS))
+      }
+      add(Intent(Settings.ACTION_MANAGE_ALL_APPLICATIONS_SETTINGS))
+      add(Intent(Settings.ACTION_APPLICATION_SETTINGS))
+      add(Intent(Settings.ACTION_SETTINGS))
+    }
+
+  for (intent in candidates) {
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (intent.resolveActivity(context.packageManager) != null) {
+      context.startActivity(intent)
+      return
+    }
+  }
+}

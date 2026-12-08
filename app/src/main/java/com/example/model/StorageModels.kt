@@ -1,0 +1,109 @@
+package com.example.model
+
+import androidx.compose.runtime.Immutable
+
+enum class AppTab {
+  HOME,
+  HEAVY_FILES,
+  QUICK_CLEAN,
+}
+
+enum class FileCategory(val label: String) {
+  VIDEO("Videos"),
+  IMAGE("Imágenes / Capturas"),
+  DOCUMENT_ARCHIVE("Descargas / Documentos"),
+  OTHER("Otros archivos"),
+}
+
+enum class SizeFilter(val label: String, val minBytes: Long) {
+  ALL_10MB("Todos (>10 MB)", 10L * 1024L * 1024L),
+  OVER_50MB(">50 MB", 50L * 1024L * 1024L),
+  OVER_100MB(">100 MB", 100L * 1024L * 1024L),
+  OVER_500MB(">500 MB", 500L * 1024L * 1024L),
+}
+
+enum class TypeFilter(val label: String) {
+  ALL("Todos"),
+  VIDEOS("Videos"),
+  IMAGES("Imágenes"),
+  DOCS_APK_ZIP("Documentos / APKs / ZIP"),
+}
+
+enum class QuickCleanBucket(
+  val title: String,
+  val subtitle: String,
+  val emptyMessage: String,
+) {
+  OLD_SCREENSHOTS(
+    title = "Capturas de Pantalla Antiguas",
+    subtitle = "Capturas con más de 30 días de antigüedad",
+    emptyMessage = "No se encontraron capturas mayores a 30 días.",
+  ),
+  DOWNLOADS_CLUTTER(
+    title = "Carpeta Descargas (Download)",
+    subtitle = "Instaladores .apk, comprimidos .zip y PDFs antiguos",
+    emptyMessage = "Tu carpeta de descargas está limpia de instaladores y archivos viejos.",
+  ),
+  POSSIBLE_DUPLICATES(
+    title = "Posibles Duplicados",
+    subtitle = "Archivos con idéntico peso y nombre similar",
+    emptyMessage = "No se detectaron archivos duplicados en las carpetas analizadas.",
+  ),
+}
+
+@Immutable
+data class CleanableFile(
+  val id: String,
+  val name: String,
+  val folderPath: String,
+  val sizeBytes: Long,
+  val lastModifiedEpochMs: Long,
+  val category: FileCategory,
+  val mimeType: String,
+  val contentUri: String? = null,
+  val isScreenshot: Boolean = false,
+  val isDemo: Boolean = false,
+  val duplicateGroupKey: String? = null,
+  val isSuggestedCopy: Boolean = false,
+)
+
+@Immutable
+data class StorageBreakdown(
+  val totalBytes: Long = 0L,
+  val usedBytes: Long = 0L,
+  val freeBytes: Long = 0L,
+  val videosBytes: Long = 0L,
+  val imagesBytes: Long = 0L,
+  val documentsBytes: Long = 0L,
+  val otherBytes: Long = 0L,
+  val scannedFilesCount: Int = 0,
+  val isDemoMode: Boolean = false,
+) {
+  val usedFraction: Float
+    get() = if (totalBytes > 0L) (usedBytes.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f) else 0f
+}
+
+@Immutable
+data class ConnectedFolder(
+  val uriString: String,
+  val displayName: String,
+)
+
+@Immutable
+data class CleanAnthiUiState(
+  val currentTab: AppTab = AppTab.HOME,
+  val breakdown: StorageBreakdown = StorageBreakdown(),
+  val allFiles: List<CleanableFile> = emptyList(),
+  val connectedFolders: List<ConnectedFolder> = emptyList(),
+  val selectedFileIds: Set<String> = emptySet(),
+  val sizeFilter: SizeFilter = SizeFilter.ALL_10MB,
+  val typeFilter: TypeFilter = TypeFilter.ALL,
+  val activeQuickCleanBucket: QuickCleanBucket? = null,
+  val isScanning: Boolean = false,
+  val scanProgress: Float = 0f,
+  val lastScanTimeLabel: String = "Sin escanear aún",
+  val pendingDeleteIds: Set<String> = emptySet(),
+  val isDeleting: Boolean = false,
+  val isDemoMode: Boolean = false,
+  val statusMessage: String? = null,
+)

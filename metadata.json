@@ -1,0 +1,6 @@
+{
+  "name": "Clean ANTHI",
+  "description": "Analizador y limpiador transparente de almacenamiento real para Android, sin suscripciones ni trucos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
