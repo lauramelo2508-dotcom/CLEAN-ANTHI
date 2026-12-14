@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,12 +22,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PermMedia
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Shield
@@ -65,7 +69,9 @@ import com.example.R
 import com.example.data.StorageRepository
 import com.example.model.CleanAnthiUiState
 import com.example.model.ConnectedFolder
+import com.example.model.SizeFilter
 import com.example.model.StorageBreakdown
+import com.example.model.TypeFilter
 import com.example.ui.theme.AnthiAmber
 import com.example.ui.theme.AnthiBackground
 import com.example.ui.theme.AnthiBorder
@@ -75,6 +81,10 @@ import com.example.ui.theme.AnthiEmerald
 import com.example.ui.theme.AnthiEmeraldDim
 import com.example.ui.theme.AnthiRed
 import com.example.ui.theme.AnthiRedDim
+import com.example.ui.theme.AnthiSky
+import com.example.ui.theme.AnthiSkyDeep
+import com.example.ui.theme.AnthiSkyDim
+import com.example.ui.theme.AnthiSkyLight
 import com.example.ui.theme.AnthiSurface
 import com.example.ui.theme.AnthiSurfaceElevated
 import com.example.ui.theme.AnthiTextMuted
@@ -91,9 +101,14 @@ fun HomeScreen(
   onRequestPermissionsClick: () -> Unit,
   onConnectFolderClick: () -> Unit,
   onDisconnectFolder: (String) -> Unit,
+  onOpenHeavyCategory: (TypeFilter, SizeFilter) -> Unit,
+  onOpenWhatsAppClean: () -> Unit,
+  onOpenQuickClean: () -> Unit,
+  onOpenPrivacyPolicy: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val breakdown = uiState.breakdown
+  val heavyFiles = uiState.allFiles.filter { it.sizeBytes >= SizeFilter.ALL_10MB.minBytes }
 
   LazyColumn(
     modifier = modifier.fillMaxSize().background(AnthiBackground),
@@ -115,10 +130,10 @@ fun HomeScreen(
         enabled = !uiState.isScanning,
         colors =
           ButtonDefaults.buttonColors(
-            containerColor = AnthiCyan,
-            contentColor = Color(0xFF042630),
-            disabledContainerColor = AnthiCyanDim,
-            disabledContentColor = AnthiCyan,
+            containerColor = AnthiSkyDeep,
+            contentColor = Color.White,
+            disabledContainerColor = AnthiSkyDim,
+            disabledContentColor = AnthiSkyLight,
           ),
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth().height(54.dp).testTag("scan_storage_button"),
@@ -146,7 +161,18 @@ fun HomeScreen(
     }
 
     item {
-      CategoryBreakdownCard(breakdown = breakdown)
+      CategoryBreakdownCard(
+        breakdown = breakdown,
+        heavyCount = heavyFiles.size,
+        heavyBytes = heavyFiles.sumOf { it.sizeBytes },
+        onOpenVideos = { onOpenHeavyCategory(TypeFilter.VIDEOS, SizeFilter.ALL_ANY) },
+        onOpenImages = { onOpenHeavyCategory(TypeFilter.IMAGES, SizeFilter.ALL_ANY) },
+        onOpenDocs = { onOpenHeavyCategory(TypeFilter.DOCS_APK_ZIP, SizeFilter.ALL_ANY) },
+        onOpenOther = { onOpenHeavyCategory(TypeFilter.ALL, SizeFilter.ALL_ANY) },
+        onOpenHeavy = { onOpenHeavyCategory(TypeFilter.ALL, SizeFilter.ALL_10MB) },
+        onOpenWhatsApp = onOpenWhatsAppClean,
+        onOpenQuickClean = onOpenQuickClean,
+      )
     }
 
     item {
@@ -158,7 +184,7 @@ fun HomeScreen(
     }
 
     item {
-      TransparencyCard()
+      TransparencyCard(onOpenPrivacyPolicy = onOpenPrivacyPolicy)
     }
 
     item {
@@ -250,7 +276,7 @@ private fun StorageThermometerCard(
             drawArc(
               brush =
                 Brush.sweepGradient(
-                  colors = listOf(AnthiEmerald, AnthiCyan, accentColor),
+                  colors = listOf(AnthiSkyLight, AnthiSky, accentColor),
                 ),
               startAngle = 135f,
               sweepAngle = 270f * animatedFraction,
@@ -278,7 +304,7 @@ private fun StorageThermometerCard(
             Text(
               text = "${StorageRepository.formatBytes(breakdown.freeBytes)} libres",
               style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-              color = AnthiEmerald,
+              color = AnthiSkyLight,
             )
           }
         }
@@ -351,7 +377,18 @@ private fun StorageMetricPill(
 }
 
 @Composable
-private fun CategoryBreakdownCard(breakdown: StorageBreakdown) {
+private fun CategoryBreakdownCard(
+  breakdown: StorageBreakdown,
+  heavyCount: Int,
+  heavyBytes: Long,
+  onOpenVideos: () -> Unit,
+  onOpenImages: () -> Unit,
+  onOpenDocs: () -> Unit,
+  onOpenOther: () -> Unit,
+  onOpenHeavy: () -> Unit,
+  onOpenWhatsApp: () -> Unit,
+  onOpenQuickClean: () -> Unit,
+) {
   val totalUsed = breakdown.usedBytes.coerceAtLeast(1L).toFloat()
   val vidRatio = (breakdown.videosBytes / totalUsed).coerceIn(0f, 1f)
   val imgRatio = (breakdown.imagesBytes / totalUsed).coerceIn(0f, 1f)
@@ -409,50 +446,69 @@ private fun CategoryBreakdownCard(breakdown: StorageBreakdown) {
         Box(modifier = Modifier.weight(systemRatio).height(10.dp).background(AnthiTextMuted.copy(alpha = 0.45f)))
       }
 
-      Spacer(modifier = Modifier.height(14.dp))
+      Spacer(modifier = Modifier.height(10.dp))
 
       CategoryRow(
         icon = Icons.Filled.Videocam,
         label = "Videos (${breakdown.videosCount})",
         bytes = breakdown.videosBytes,
         color = AnthiCyan,
+        onClick = onOpenVideos,
       )
-      Spacer(modifier = Modifier.height(10.dp))
       CategoryRow(
         icon = Icons.Filled.Image,
         label = "Imágenes / Capturas (${breakdown.imagesCount})",
         bytes = breakdown.imagesBytes,
         color = AnthiEmerald,
+        onClick = onOpenImages,
       )
-      Spacer(modifier = Modifier.height(10.dp))
       CategoryRow(
         icon = Icons.Filled.Description,
         label = "Descargas / Docs / APKs (${breakdown.documentsCount})",
         bytes = breakdown.documentsBytes,
         color = AnthiAmber,
+        onClick = onOpenDocs,
       )
-      Spacer(modifier = Modifier.height(10.dp))
       CategoryRow(
         icon = Icons.Filled.FolderOpen,
         label = "Otros archivos escaneados (${breakdown.otherCount})",
         bytes = breakdown.otherBytes,
         color = AnthiViolet,
+        onClick = onOpenOther,
       )
-      Spacer(modifier = Modifier.height(10.dp))
       CategoryRow(
         icon = Icons.Filled.Storage,
         label = "Apps, sistema y área privada",
         bytes = breakdown.systemAndAppsBytes,
         color = AnthiTextMuted,
       )
-      Spacer(modifier = Modifier.height(12.dp))
+
+      Spacer(modifier = Modifier.height(6.dp))
       HorizontalDivider(color = AnthiBorder.copy(alpha = 0.65f))
-      Spacer(modifier = Modifier.height(10.dp))
+      Spacer(modifier = Modifier.height(6.dp))
+
       CategoryRow(
         icon = Icons.Filled.PermMedia,
         label = "WhatsApp Media (${breakdown.whatsAppCount} • sin chats)",
         bytes = breakdown.whatsAppBytes,
         color = AnthiEmerald,
+        onClick = onOpenWhatsApp,
+      )
+      CategoryRow(
+        icon = Icons.Filled.Storage,
+        label = "Archivos Pesados >10 MB ($heavyCount)",
+        bytes = heavyBytes,
+        color = AnthiCyan,
+        onClick = onOpenHeavy,
+      )
+      CategoryRow(
+        icon = Icons.Filled.CleaningServices,
+        label = "Limpieza Rápida guiada",
+        bytes = breakdown.whatsAppBytes + breakdown.documentsBytes,
+        color = AnthiAmber,
+        showSize = false,
+        actionText = "Revisar",
+        onClick = onOpenQuickClean,
       )
     }
   }
@@ -464,9 +520,16 @@ private fun CategoryRow(
   label: String,
   bytes: Long,
   color: Color,
+  showSize: Boolean = true,
+  actionText: String? = null,
+  onClick: (() -> Unit)? = null,
 ) {
   Row(
-    modifier = Modifier.fillMaxWidth(),
+    modifier =
+      Modifier.fillMaxWidth()
+        .clip(RoundedCornerShape(10.dp))
+        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        .padding(vertical = 6.dp, horizontal = 4.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.SpaceBetween,
   ) {
@@ -495,13 +558,32 @@ private fun CategoryRow(
       )
     }
 
-    Text(
-      text = StorageRepository.formatBytes(bytes),
-      fontFamily = JetBrainsMono,
-      fontWeight = FontWeight.SemiBold,
-      fontSize = 13.sp,
-      color = AnthiTextSecondary,
-    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      if (actionText != null) {
+        Text(
+          text = actionText,
+          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+          color = color,
+        )
+      } else if (showSize) {
+        Text(
+          text = StorageRepository.formatBytes(bytes),
+          fontFamily = JetBrainsMono,
+          fontWeight = FontWeight.SemiBold,
+          fontSize = 13.sp,
+          color = AnthiTextSecondary,
+        )
+      }
+      if (onClick != null) {
+        Spacer(modifier = Modifier.width(4.dp))
+        Icon(
+          imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+          contentDescription = null,
+          tint = AnthiTextMuted,
+          modifier = Modifier.size(18.dp),
+        )
+      }
+    }
   }
 }
 
@@ -701,45 +783,121 @@ private fun FolderConnectionCard(
 }
 
 @Composable
-private fun TransparencyCard() {
+private fun TransparencyCard(
+  onOpenPrivacyPolicy: () -> Unit,
+) {
   Surface(
-    color = AnthiEmeraldDim.copy(alpha = 0.25f),
+    color = AnthiSkyDim.copy(alpha = 0.25f),
     shape = RoundedCornerShape(18.dp),
-    border = BorderStroke(1.dp, AnthiEmerald.copy(alpha = 0.45f)),
-    modifier = Modifier.fillMaxWidth(),
+    border = BorderStroke(1.dp, AnthiSky.copy(alpha = 0.5f)),
+    modifier = Modifier.fillMaxWidth().testTag("transparency_card"),
   ) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(14.dp),
-      verticalAlignment = Alignment.Top,
-    ) {
-      Box(
-        modifier =
-          Modifier.size(36.dp)
-            .clip(CircleShape)
-            .background(AnthiEmerald.copy(alpha = 0.18f)),
-        contentAlignment = Alignment.Center,
+    Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+          modifier =
+            Modifier.size(36.dp)
+              .clip(CircleShape)
+              .background(AnthiSky.copy(alpha = 0.18f)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Shield,
+            contentDescription = null,
+            tint = AnthiSkyLight,
+            modifier = Modifier.size(20.dp),
+          )
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+          text = stringResource(R.string.transparency_title),
+          style = MaterialTheme.typography.titleMedium,
+          color = AnthiSkyLight,
+        )
+      }
+
+      Spacer(modifier = Modifier.height(8.dp))
+
+      Text(
+        text = stringResource(R.string.transparency_body),
+        style = MaterialTheme.typography.bodyMedium,
+        color = AnthiTextPrimary.copy(alpha = 0.94f),
+      )
+
+      Spacer(modifier = Modifier.height(10.dp))
+
+      TransparencyScopeRow(
+        icon = Icons.Filled.CheckCircle,
+        tint = AnthiSkyLight,
+        title = "Qué sí limpia aquí:",
+        detail =
+          "Videos, Imágenes/Capturas, Multimedia de WhatsApp (chats y copias protegidos), Descargas, Documentos, APKs, duplicados y archivos pesados.",
+      )
+
+      Spacer(modifier = Modifier.height(8.dp))
+
+      TransparencyScopeRow(
+        icon = Icons.Filled.Lock,
+        tint = AnthiAmber,
+        title = "Qué restringe Android API 36:",
+        detail =
+          "Caché interno de otras apps (requiere usar el Gestor del Sistema), datos del sistema operativo y archivos remotos en Google Drive o la nube.",
+      )
+
+      Spacer(modifier = Modifier.height(12.dp))
+
+      OutlinedButton(
+        onClick = onOpenPrivacyPolicy,
+        border = BorderStroke(1.dp, AnthiSky.copy(alpha = 0.7f)),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().testTag("open_privacy_policy_button"),
       ) {
         Icon(
           imageVector = Icons.Filled.Shield,
           contentDescription = null,
-          tint = AnthiEmerald,
-          modifier = Modifier.size(20.dp),
+          tint = AnthiSkyLight,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+          text = stringResource(R.string.action_view_privacy_policy),
+          color = AnthiSkyLight,
+          fontWeight = FontWeight.SemiBold,
         )
       }
-      Spacer(modifier = Modifier.width(12.dp))
-      Column {
-        Text(
-          text = stringResource(R.string.transparency_title),
-          style = MaterialTheme.typography.titleMedium,
-          color = AnthiEmerald,
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-          text = stringResource(R.string.transparency_body),
-          style = MaterialTheme.typography.bodyMedium,
-          color = AnthiTextPrimary.copy(alpha = 0.9f),
-        )
-      }
+    }
+  }
+}
+
+@Composable
+private fun TransparencyScopeRow(
+  icon: ImageVector,
+  tint: Color,
+  title: String,
+  detail: String,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    verticalAlignment = Alignment.Top,
+  ) {
+    Icon(
+      imageVector = icon,
+      contentDescription = null,
+      tint = tint,
+      modifier = Modifier.padding(top = 2.dp).size(16.dp),
+    )
+    Spacer(modifier = Modifier.width(8.dp))
+    Column {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+        color = tint,
+      )
+      Text(
+        text = detail,
+        style = MaterialTheme.typography.bodySmall,
+        color = AnthiTextSecondary,
+      )
     }
   }
 }

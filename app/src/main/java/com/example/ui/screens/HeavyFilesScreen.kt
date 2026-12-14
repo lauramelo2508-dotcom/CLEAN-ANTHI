@@ -271,21 +271,29 @@ private fun HeavyFilesEmptyState(
     if (hasAnyScannedFiles) {
       Button(
         onClick = onResetFilters,
-        colors = ButtonDefaults.buttonColors(containerColor = AnthiCyan, contentColor = Color(0xFF042630)),
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = com.example.ui.theme.AnthiSkyDeep,
+            contentColor = Color.White,
+          ),
         shape = RoundedCornerShape(12.dp),
       ) {
-        Text(text = "Restablecer filtros")
+        Text(text = "Restablecer filtros", fontWeight = FontWeight.SemiBold)
       }
     } else {
       Button(
         onClick = onScanRealClick,
-        colors = ButtonDefaults.buttonColors(containerColor = AnthiCyan, contentColor = Color(0xFF042630)),
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = com.example.ui.theme.AnthiSkyDeep,
+            contentColor = Color.White,
+          ),
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth().testTag("heavy_empty_scan_button"),
       ) {
         Icon(imageVector = Icons.Filled.Radar, contentDescription = null)
         Spacer(modifier = Modifier.width(8.dp))
-        Text(text = stringResource(R.string.action_scan_real))
+        Text(text = stringResource(R.string.action_scan_real), fontWeight = FontWeight.SemiBold)
       }
     }
   }

@@ -9,7 +9,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -150,7 +149,8 @@ class CleanupEngine private constructor(private val appContext: Context) {
           val remainingDirect = directTargets.toMutableList()
           for (chunk in directTargets.chunked(WIDE_BATCH_SIZE)) {
             val outcome = repository.deleteDirectBatch(chunk)
-            remainingDirect.removeAll(chunk)
+            val processedChunkIds = chunk.map { it.id }.toSet()
+            remainingDirect.removeAll { it.id in processedChunkIds }
 
             processedCount =
               (processedCount + (chunk.size - outcome.fallbackMediaItems.size).coerceAtLeast(0))

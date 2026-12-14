@@ -256,6 +256,31 @@ class CleanAnthiViewModel(application: Application) : AndroidViewModel(applicati
     }
   }
 
+  fun openCategoryInHeavy(
+    typeFilter: TypeFilter,
+    sizeFilter: SizeFilter = SizeFilter.ALL_ANY,
+  ) {
+    _uiState.update {
+      it.copy(
+        currentTab = AppTab.HEAVY_FILES,
+        typeFilter = typeFilter,
+        sizeFilter = sizeFilter,
+        activeQuickCleanBucket = null,
+        selectedFileIds = emptySet(),
+      )
+    }
+  }
+
+  fun openWhatsAppQuickClean() {
+    _uiState.update {
+      it.copy(
+        currentTab = AppTab.QUICK_CLEAN,
+        activeQuickCleanBucket = QuickCleanBucket.WHATSAPP_MEDIA,
+        selectedFileIds = emptySet(),
+      )
+    }
+  }
+
   fun refreshStorage(animate: Boolean = true) {
     if (_uiState.value.isScanning) return
     viewModelScope.launch {

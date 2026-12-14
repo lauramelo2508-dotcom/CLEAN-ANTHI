@@ -34,10 +34,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Android
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Description
@@ -46,6 +49,8 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.WarningAmber
@@ -79,6 +84,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -110,6 +116,10 @@ import com.example.ui.theme.AnthiEmerald
 import com.example.ui.theme.AnthiEmeraldDim
 import com.example.ui.theme.AnthiRed
 import com.example.ui.theme.AnthiRedDim
+import com.example.ui.theme.AnthiSky
+import com.example.ui.theme.AnthiSkyDeep
+import com.example.ui.theme.AnthiSkyDim
+import com.example.ui.theme.AnthiSkyLight
 import com.example.ui.theme.AnthiSurface
 import com.example.ui.theme.AnthiSurfaceElevated
 import com.example.ui.theme.AnthiTextMuted
@@ -121,6 +131,7 @@ import java.util.Locale
 
 @Composable
 fun CleanAnthiHeader(
+  onOpenPrivacyPolicy: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   Surface(
@@ -149,7 +160,7 @@ fun CleanAnthiHeader(
             modifier =
               Modifier.size(44.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .border(1.dp, AnthiCyan.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                .border(1.dp, AnthiSky.copy(alpha = 0.6f), RoundedCornerShape(12.dp)),
           )
           Spacer(modifier = Modifier.width(12.dp))
           Column {
@@ -163,7 +174,7 @@ fun CleanAnthiHeader(
             Text(
               text = stringResource(R.string.app_subtitle),
               style = MaterialTheme.typography.labelMedium,
-              color = AnthiEmerald,
+              color = AnthiSkyLight,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -173,16 +184,31 @@ fun CleanAnthiHeader(
         Spacer(modifier = Modifier.width(8.dp))
 
         Surface(
-          color = AnthiSurfaceElevated,
+          color = AnthiSkyDim.copy(alpha = 0.55f),
           shape = RoundedCornerShape(999.dp),
-          border = BorderStroke(1.dp, AnthiBorder),
+          border = BorderStroke(1.dp, AnthiSky.copy(alpha = 0.55f)),
+          modifier =
+            Modifier.clip(RoundedCornerShape(999.dp))
+              .clickable(onClick = onOpenPrivacyPolicy)
+              .testTag("header_privacy_badge"),
         ) {
-          Text(
-            text = stringResource(R.string.app_version_badge),
-            style = MaterialTheme.typography.labelSmall,
-            color = AnthiTextSecondary,
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-          )
+          ) {
+            Icon(
+              imageVector = Icons.Filled.PrivacyTip,
+              contentDescription = stringResource(R.string.action_view_privacy_policy),
+              tint = AnthiSkyLight,
+              modifier = Modifier.size(14.dp),
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+              text = stringResource(R.string.app_version_badge),
+              style = MaterialTheme.typography.labelSmall,
+              color = AnthiSkyLight,
+            )
+          }
         }
       }
     }
@@ -202,7 +228,7 @@ fun CleanAnthiBottomBar(
     contentColor = AnthiTextPrimary,
     tonalElevation = 0.dp,
     windowInsets = WindowInsets.navigationBars,
-    modifier = modifier.border(width = 1.dp, color = AnthiBorder.copy(alpha = 0.6f)),
+    modifier = modifier.border(width = 1.dp, color = AnthiBorder.copy(alpha = 0.7f)),
   ) {
     NavigationBarItem(
       selected = currentTab == AppTab.HOME,
@@ -223,9 +249,9 @@ fun CleanAnthiBottomBar(
       },
       colors =
         NavigationBarItemDefaults.colors(
-          selectedIconColor = AnthiEmerald,
-          selectedTextColor = AnthiEmerald,
-          indicatorColor = AnthiEmeraldDim.copy(alpha = 0.45f),
+          selectedIconColor = AnthiSkyLight,
+          selectedTextColor = AnthiSkyLight,
+          indicatorColor = AnthiSkyDim.copy(alpha = 0.7f),
           unselectedIconColor = AnthiTextSecondary,
           unselectedTextColor = AnthiTextSecondary,
         ),
@@ -252,9 +278,9 @@ fun CleanAnthiBottomBar(
       },
       colors =
         NavigationBarItemDefaults.colors(
-          selectedIconColor = AnthiCyan,
-          selectedTextColor = AnthiCyan,
-          indicatorColor = AnthiCyanDim.copy(alpha = 0.5f),
+          selectedIconColor = AnthiSkyLight,
+          selectedTextColor = AnthiSkyLight,
+          indicatorColor = AnthiSkyDim.copy(alpha = 0.7f),
           unselectedIconColor = AnthiTextSecondary,
           unselectedTextColor = AnthiTextSecondary,
         ),
@@ -282,9 +308,9 @@ fun CleanAnthiBottomBar(
       },
       colors =
         NavigationBarItemDefaults.colors(
-          selectedIconColor = AnthiEmerald,
-          selectedTextColor = AnthiEmerald,
-          indicatorColor = AnthiEmeraldDim.copy(alpha = 0.45f),
+          selectedIconColor = AnthiSkyLight,
+          selectedTextColor = AnthiSkyLight,
+          indicatorColor = AnthiSkyDim.copy(alpha = 0.7f),
           unselectedIconColor = AnthiTextSecondary,
           unselectedTextColor = AnthiTextSecondary,
         ),
@@ -662,8 +688,8 @@ fun CleaningSweepOverlay(
       Surface(
         color = AnthiSurfaceElevated,
         shape = RoundedCornerShape(26.dp),
-        border = BorderStroke(1.dp, AnthiCyan.copy(alpha = 0.45f)),
-        shadowElevation = 16.dp,
+        border = BorderStroke(1.dp, AnthiSky.copy(alpha = 0.6f)),
+        shadowElevation = 18.dp,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp),
       ) {
         Column(
@@ -674,7 +700,7 @@ fun CleaningSweepOverlay(
             modifier = Modifier.size(176.dp),
             contentAlignment = Alignment.Center,
           ) {
-            // Vector circular progress ring wrapping the Clean ANTHI emblem
+            // Vector circular progress ring wrapping the Clean ANTHI emblem in fresh celeste tones
             Canvas(modifier = Modifier.fillMaxSize()) {
               val strokePx = 11.dp.toPx()
               val arcDiameter = size.minDimension - strokePx
@@ -696,7 +722,7 @@ fun CleaningSweepOverlay(
                 drawArc(
                   brush =
                     Brush.sweepGradient(
-                      colors = listOf(AnthiEmerald, AnthiCyan, AnthiEmerald),
+                      colors = listOf(AnthiSkyDeep, AnthiSky, AnthiSkyLight, AnthiSkyDeep),
                     ),
                   startAngle = -90f,
                   sweepAngle = sweepDeg,
@@ -711,8 +737,8 @@ fun CleaningSweepOverlay(
                 val cx = size.width / 2f + (radius * cos(tipRad)).toFloat()
                 val cy = size.height / 2f + (radius * sin(tipRad)).toFloat()
                 drawCircle(
-                  color = Color.White.copy(alpha = 0.92f),
-                  radius = strokePx * 0.4f,
+                  color = Color(0xFFE0F2FE),
+                  radius = strokePx * 0.42f,
                   center = Offset(cx, cy),
                 )
               }
@@ -723,8 +749,8 @@ fun CleaningSweepOverlay(
               modifier =
                 Modifier.size(140.dp)
                   .clip(CircleShape)
-                  .background(Color(0xFF091221))
-                  .border(1.5.dp, AnthiEmerald.copy(alpha = 0.4f), CircleShape),
+                  .background(Color(0xFF071629))
+                  .border(1.5.dp, AnthiSkyLight.copy(alpha = 0.55f), CircleShape),
               contentAlignment = Alignment.Center,
             ) {
               Image(
@@ -734,15 +760,17 @@ fun CleaningSweepOverlay(
                 modifier =
                   Modifier.fillMaxSize()
                     .graphicsLayer {
-                      scaleX = 1.18f + (1f - kotlin.math.abs(sweepPhase)) * 0.03f
-                      scaleY = 1.18f + (1f - kotlin.math.abs(sweepPhase)) * 0.03f
-                      translationX = sweepPhase * 7.5.dp.toPx()
-                      translationY = 6.dp.toPx() - kotlin.math.abs(sweepPhase) * 2.5.dp.toPx()
-                      rotationZ = sweepPhase * 8f
+                      transformOrigin = TransformOrigin(0.5f, 0.28f)
+                      val lift = 1f - kotlin.math.abs(sweepPhase)
+                      scaleX = 1.18f + lift * 0.025f
+                      scaleY = 1.18f + lift * 0.025f
+                      translationX = sweepPhase * 5.5.dp.toPx()
+                      translationY = 6.dp.toPx() - lift * 2.dp.toPx()
+                      rotationZ = sweepPhase * 6.5f
                     },
               )
 
-              // Soft luminous sweep gleam gliding across the shield broom
+              // Soft celeste luminous sweep gleam gliding across the shield broom
               Canvas(modifier = Modifier.fillMaxSize()) {
                 val bandWidth = size.width * 0.38f
                 val startX = sheenOffset * size.width - bandWidth
@@ -752,7 +780,7 @@ fun CleaningSweepOverlay(
                       colors =
                         listOf(
                           Color.Transparent,
-                          AnthiCyan.copy(alpha = 0.2f),
+                          AnthiSkyLight.copy(alpha = 0.24f),
                           Color.Transparent,
                         ),
                       start = Offset(startX, 0f),
@@ -770,7 +798,7 @@ fun CleaningSweepOverlay(
             fontFamily = JetBrainsMono,
             fontWeight = FontWeight.Bold,
             fontSize = 34.sp,
-            color = AnthiEmerald,
+            color = AnthiSkyLight,
             modifier = Modifier.testTag("cleaning_percent_text"),
           )
 
@@ -799,11 +827,118 @@ fun CleaningSweepOverlay(
           Text(
             text = "La limpieza continúa si cambias de app o apagas la pantalla",
             style = MaterialTheme.typography.labelSmall,
-            color = AnthiTextMuted,
+            color = AnthiSkyLight.copy(alpha = 0.85f),
             textAlign = TextAlign.Center,
           )
         }
       }
+    }
+  }
+}
+
+@Composable
+fun LocalPrivacyPolicyDialog(
+  onDismiss: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    containerColor = AnthiSurfaceElevated,
+    titleContentColor = AnthiTextPrimary,
+    textContentColor = AnthiTextSecondary,
+    icon = {
+      Box(
+        modifier =
+          Modifier.size(48.dp)
+            .clip(CircleShape)
+            .background(AnthiSkyDim.copy(alpha = 0.7f))
+            .border(1.dp, AnthiSky.copy(alpha = 0.6f), CircleShape),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Shield,
+          contentDescription = null,
+          tint = AnthiSkyLight,
+          modifier = Modifier.size(26.dp),
+        )
+      }
+    },
+    title = {
+      Text(
+        text = stringResource(R.string.privacy_policy_title),
+        style = MaterialTheme.typography.titleLarge,
+        textAlign = TextAlign.Center,
+      )
+    },
+    text = {
+      Column(
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        PrivacyPolicyPoint(
+          title = "1. Cero recolección de datos (0%)",
+          body =
+            "Clean ANTHI no recopila, almacena en servidores ni comparte nombres de archivos, fotos, videos, cuentas personales ni métricas de uso.",
+        )
+        PrivacyPolicyPoint(
+          title = "2. Procesamiento 100% en tu dispositivo",
+          body =
+            "Todo el análisis, cálculo de duplicados y eliminación ocurre localmente en tu teléfono usando APIs oficiales de Android (MediaStore, StatFs, StorageStatsManager y SAF).",
+        )
+        PrivacyPolicyPoint(
+          title = "3. Permisos granulares compatibles con Google Play",
+          body =
+            "No solicita acceso total invasivo (MANAGE_EXTERNAL_STORAGE). Solo pide acceso granular a medios y las carpetas que tú elijas manualmente.",
+        )
+        PrivacyPolicyPoint(
+          title = "4. Protección estricta y servicio gratuito",
+          body =
+            "100% gratuita, sin suscripciones ni anuncios invasivos. Tus chats (Databases) y copias de seguridad (Backups) de WhatsApp quedan excluidos de todo escaneo o borrado.",
+        )
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = onDismiss,
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = AnthiSkyDeep,
+            contentColor = Color.White,
+          ),
+        modifier = Modifier.testTag("close_privacy_policy_button"),
+      ) {
+        Text(text = stringResource(R.string.privacy_policy_close), fontWeight = FontWeight.SemiBold)
+      }
+    },
+  )
+}
+
+@Composable
+private fun PrivacyPolicyPoint(
+  title: String,
+  body: String,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    verticalAlignment = Alignment.Top,
+  ) {
+    Icon(
+      imageVector = Icons.Filled.CheckCircle,
+      contentDescription = null,
+      tint = AnthiSkyLight,
+      modifier = Modifier.padding(top = 2.dp).size(16.dp),
+    )
+    Spacer(modifier = Modifier.width(8.dp))
+    Column {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+        color = AnthiSkyLight,
+      )
+      Text(
+        text = body,
+        style = MaterialTheme.typography.bodySmall,
+        color = AnthiTextSecondary,
+      )
     }
   }
 }

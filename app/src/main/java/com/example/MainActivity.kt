@@ -52,11 +52,12 @@ import com.example.ui.components.CleanAnthiBottomBar
 import com.example.ui.components.CleanAnthiHeader
 import com.example.ui.components.CleaningSweepOverlay
 import com.example.ui.components.ConfirmPermanentDeleteDialog
+import com.example.ui.components.LocalPrivacyPolicyDialog
 import com.example.ui.screens.HeavyFilesScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.QuickCleanScreen
 import com.example.ui.theme.AnthiBackground
-import com.example.ui.theme.AnthiEmerald
+import com.example.ui.theme.AnthiSkyLight
 import com.example.ui.theme.AnthiSurfaceElevated
 import com.example.ui.theme.AnthiTextPrimary
 import com.example.ui.theme.CleanAnthiTheme
@@ -91,6 +92,7 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
   val activity = remember(context) { context.findActivity() }
   val lifecycleOwner = LocalLifecycleOwner.current
   var askedPermissionsOnLaunch by rememberSaveable { mutableStateOf(false) }
+  var showPrivacyDialog by rememberSaveable { mutableStateOf(false) }
 
   val permissionsLauncher =
     rememberLauncherForActivityResult(
@@ -161,7 +163,9 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
     containerColor = AnthiBackground,
     contentWindowInsets = WindowInsets(0, 0, 0, 0),
     topBar = {
-      CleanAnthiHeader()
+      CleanAnthiHeader(
+        onOpenPrivacyPolicy = { showPrivacyDialog = true },
+      )
     },
     bottomBar = {
       CleanAnthiBottomBar(
@@ -177,7 +181,7 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
           snackbarData = data,
           containerColor = AnthiSurfaceElevated,
           contentColor = AnthiTextPrimary,
-          actionColor = AnthiEmerald,
+          actionColor = AnthiSkyLight,
         )
       }
     },
@@ -204,6 +208,10 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
                 },
                 onConnectFolderClick = { folderPickerLauncher.launch(null) },
                 onDisconnectFolder = viewModel::disconnectFolder,
+                onOpenHeavyCategory = viewModel::openCategoryInHeavy,
+                onOpenWhatsAppClean = viewModel::openWhatsAppQuickClean,
+                onOpenQuickClean = { viewModel.setTab(AppTab.QUICK_CLEAN) },
+                onOpenPrivacyPolicy = { showPrivacyDialog = true },
               )
             AppTab.HEAVY_FILES ->
               HeavyFilesScreen(
@@ -275,6 +283,12 @@ fun CleanAnthiApp(viewModel: CleanAnthiViewModel = viewModel()) {
     processedCount = uiState.deleteProcessedCount,
     totalCount = uiState.deleteTotalCount,
   )
+
+  if (showPrivacyDialog) {
+    LocalPrivacyPolicyDialog(
+      onDismiss = { showPrivacyDialog = false },
+    )
+  }
 }
 
 private tailrec fun Context.findActivity(): Activity? =

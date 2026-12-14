@@ -7,14 +7,14 @@ import androidx.compose.ui.graphics.Color
 
 private val CleanAnthiDarkColorScheme =
   darkColorScheme(
-    primary = AnthiEmerald,
-    onPrimary = Color(0xFF032319),
-    primaryContainer = AnthiEmeraldDim,
-    onPrimaryContainer = Color(0xFFA7F3D0),
-    secondary = AnthiCyan,
-    onSecondary = Color(0xFF042630),
-    secondaryContainer = AnthiCyanDim,
-    onSecondaryContainer = Color(0xFFA5F3FC),
+    primary = AnthiSky,
+    onPrimary = Color(0xFF041C2C),
+    primaryContainer = AnthiSkyDim,
+    onPrimaryContainer = Color(0xFFE0F2FE),
+    secondary = AnthiSkyLight,
+    onSecondary = Color(0xFF052133),
+    secondaryContainer = AnthiSkyDim,
+    onSecondaryContainer = Color(0xFFBAE6FD),
     tertiary = AnthiAmber,
     onTertiary = Color(0xFF2B1402),
     tertiaryContainer = AnthiAmberDim,
@@ -30,7 +30,7 @@ private val CleanAnthiDarkColorScheme =
     surfaceVariant = AnthiSurfaceElevated,
     onSurfaceVariant = AnthiTextSecondary,
     outline = AnthiBorder,
-    outlineVariant = Color(0xFF1E293B),
+    outlineVariant = Color(0xFF1D3554),
   )
 
 @Composable
